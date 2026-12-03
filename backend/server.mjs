@@ -89,7 +89,7 @@ const ok = (body, status = 200) => ({ status, body: { requestId: rid('req'), sta
 route('GET', '/health', async () => ({ status: 200, body: { ok: true, ffmpeg: await toolsAvailable() } }), { open: true });
 
 route('POST', '/auth/login', (req, ctx) => {
-  const ip = req.socket.remoteAddress || '?';
+  const ip = req.headers['cf-connecting-ip'] || req.socket.remoteAddress || '?'; // behind Cloudflare Tunnel all peers share one socket IP
   loginGuard(ip);
   const good = safeEq(sha(String(ctx.body.password || '')), sha(ACCESS_PASSWORD));
   if (!good) {
