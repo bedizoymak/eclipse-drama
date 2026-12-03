@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Eclipse Drama — Library</title>
+<style>
+:root{color-scheme:dark}body{margin:0;font:14px system-ui;background:#0b0b0f;color:#eee}
+header{padding:12px 18px;background:#14141b;display:flex;gap:10px;align-items:center;border-bottom:1px solid #2a2a36;flex-wrap:wrap}
+h1{font-size:17px;margin:0 auto 0 0;color:#ff3b47}main{padding:16px;max-width:980px;margin:auto}
+input,select,textarea,button{background:#1b1b25;color:#eee;border:1px solid #333;border-radius:6px;padding:7px 9px;font:inherit}
+button{cursor:pointer;background:#e50914;border:0;font-weight:600}button.sec{background:#2a2a36}button:disabled{opacity:.5}
+.card{background:#14141b;border:1px solid #2a2a36;border-radius:10px;padding:14px;margin:12px 0}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:6px 0}small,.muted{color:#889}
+.bar{height:6px;background:#242432;border-radius:3px;overflow:hidden;min-width:120px}.bar i{display:block;height:100%;background:#e50914}
+.st-done{color:#4ade80}.st-failed{color:#f87171}.pill{padding:1px 8px;border-radius:99px;background:#242432;font-size:12px}
+table{width:100%;border-collapse:collapse}td{padding:4px 6px;border-bottom:1px solid #232330;vertical-align:top}
+#msg{color:#fbbf24;margin:6px 0;white-space:pre-wrap}
+</style></head><body>
+<header><h1>Eclipse Drama · Library</h1><input id="pw" type="password" placeholder="Password" size="22"><button onclick="login()">Login</button><button class="sec" onclick="logout()">Logout</button></header>
+<main>
+<div id="msg"></div>
+
+<div class="card"><h3>Add drama by URL</h3>
+ <div class="row"><input id="url" placeholder="Page, direct mp4/m3u8, archive.org item or folder:&lt;name&gt;" style="flex:1;min-width:260px"><button onclick="addUrl()">Add</button></div>
+ <div class="row" id="rights" style="display:none"><label><input type="checkbox" id="own"> I own this content or hold a license to use it</label><input id="note" placeholder="Note (optional)" style="flex:1"></div>
+ <div class="row" id="dup" style="display:none"><span id="dupText"></span><button class="sec" onclick="addUrl('skip')">Skip</button><button onclick="addUrl('merge')">Merge</button></div>
+ <small>Only authorized sources are imported: your own folders/NAS, open-license sources (Internet Archive, Wikimedia, Blender) and pages/URLs you confirm you own. DRM, tokenized URLs, login/anti-bot walls and commercial-app rips are refused.</small>
+</div>
+
+<div class="card"><h3>Upload files</h3>
+ <div class="row"><input id="folder" placeholder="Series folder name"><input id="files" type="file" multiple accept="video/*,image/*"><button onclick="upload()">Upload</button><button class="sec" onclick="importFolder()">Import this folder</button></div>
+ <div id="upl" class="muted"></div></div>
+
+<div class="card"><h3>Imports</h3><div id="jobs" class="muted">—</div></div>
+<div class="card"><h3>Library</h3><div id="dramas" class="muted">—</div></div>
+</main>
+<script>
+let T=localStorage.eclipseToken||'';const $=id=>document.getElementById(id);
+const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const msg=t=>$('msg').textContent=t||'';
+async function api(m,p,b,raw){const r=await fetch(p,{method:m,headers:{authorization:'Bearer '+T,...(raw?{}:{'content-type':'application/json'})},body:raw?b:b?JSON.stringify(b):undefined});const j=await r.json().catch(()=>({}));if(r.status===401&&p!=='/auth/login'){logout();throw {status:401,error:{message:'Login required'}}}if(!r.ok)throw {status:r.status,...j};return j}
+async function login(){try{T=(await api('POST','/auth/login',{password:$('pw').value})).token;localStorage.eclipseToken=T;msg('');refresh()}catch(e){msg(e.error?.message||'Login failed')}}
+function logout(){T='';localStorage.removeItem('eclipseToken');$('jobs').textContent='—';$('dramas').textContent='—'}
+let lastUrl='';
+async function addUrl(dupAction){
+ const url=$('url').value.trim();if(!url)return;msg('');$('dup').style.display='none';
+ try{const r=await api('POST','/imports',{url,rightsConfirmed:$('own').checked,rightsNote:$('note').value,onDuplicate:dupAction});
+  if(r.skipped)msg('Skipped: already in library.');else{msg('Queued.');$('url').value='';$('rights').style.display='none';$('own').checked=false}refresh()}
+ catch(e){const c=e.error?.code;
+  if(c==='NEEDS_RIGHTS_CONFIRMATION'){$('rights').style.display='flex';msg(e.error.message+'\nTick the box and press Add again.')}
+  else if(c==='DUPLICATE'&&e.error.existingDramaId){$('dup').style.display='flex';$('dupText').textContent=e.error.message}
+  else msg((c?c+': ':'')+(e.error?.message||'Error'))}}
+async function upload(){const folder=$('folder').value.trim(),fs=[...$('files').files];if(!folder||!fs.length)return msg('Folder name and files required.');
+ for(const f of fs){$('upl').textContent='Uploading '+f.name+'…';try{await api('POST',`/uploads/${encodeURIComponent(folder)}/${encodeURIComponent(f.name)}`,f,true)}catch(e){return msg('Upload failed: '+(e.error?.message||''))}}
+ $('upl').textContent='Uploaded '+fs.length+' file(s) to inbox folder “'+folder+'”.'}
+function importFolder(){$('url').value='folder:'+$('folder').value.trim();addUrl()}
+const pct=j=>j.progress.total?Math.round(100*j.progress.done/j.progress.total):0;
+async function refresh(){if(!T)return;try{
+ const {items:jobs}=await api('GET','/imports');
+ $('jobs').innerHTML=jobs.length?jobs.map(j=>`<div class="row"><span class="pill st-${j.status}">${j.status}</span><b>${esc(j.title||j.url)}</b>
+  <div class="bar"><i style="width:${pct(j)}%"></i></div><small>${j.progress.done}/${j.progress.total} · ${esc(j.adapter)}</small>
+  ${j.status==='failed'?`<button onclick="retry('${j.id}')">Retry failed</button>`:''}<button class="sec" onclick="rmJob('${j.id}')">×</button>
+  ${j.error?`<div class="st-failed" style="width:100%">${esc(j.error)}</div>`:''}
+  ${j.episodes.filter(e=>e.status==='failed').map(e=>`<div class="st-failed" style="width:100%"><small>ep ${e.number}: ${esc(e.error)}</small></div>`).join('')}</div>`).join(''):'No imports yet.';
+ const {items}=await api('GET','/catalog');
+ $('dramas').innerHTML=items.length?'<table>'+items.map(d=>`<tr><td><b>${esc(d.title)}</b><br><small>${d.readyEpisodeCount}/${d.episodeCount} eps · ${esc((d.tags||[]).join(', '))} · rights: ${esc(d.rights||'?')}</small></td>
+  <td><button class="sec" onclick="ren('${d.dramaId}','${esc(d.title).replace(/'/g,'&#39;')}')">Rename</button> <button class="sec" onclick="delD('${d.dramaId}')">Delete</button></td></tr>`).join('')+'</table>':'Library is empty.';
+ }catch(e){}}
+async function retry(id){await api('POST','/imports/'+id+'/retry');refresh()}
+async function rmJob(id){try{await api('DELETE','/imports/'+id)}catch(e){msg(e.error?.message)}refresh()}
+async function ren(id,t){const n=prompt('Title',t);if(n){await api('PATCH','/dramas/'+id,{title:n});refresh()}}
+async function delD(id){if(confirm('Delete this drama and its files?')){await api('DELETE','/dramas/'+id);refresh()}}
+refresh();setInterval(refresh,2500);
+</script></body></html>

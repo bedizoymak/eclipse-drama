@@ -1,0 +1,229 @@
+// Persistent import queue. Jobs live in SQLite (survive restarts); one job runs at a time, episodes sequentially.
+import fs from 'node:fs';
+import path from 'node:path';
+import { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
+import { pickAdapter, authorize } from './adapters.mjs';
+import { downloadStreamToMp4, makePlayableMp4, probe, thumbnail } from './media.mjs';
+import { ApiError, isBlockedHost, json, normalizeTitle, normalizeUrl, now, rid, safeFetch, slugify, sleep } from './util.mjs';
+
+const MAX_BYTES = Number(process.env.IMPORT_MAX_MB || 8192) * 1024 * 1024;
+const BACKOFF_MS = Number(process.env.IMPORT_BACKOFF_MS || 2000);
+const ATTEMPTS = 3;
+const ACTIVE = ['queued', 'fetching', 'extracting', 'validating', 'importing'];
+
+export function createImporter({ db, mediaDir, dataDir, log = console.log }) {
+  const lib = path.join(mediaDir, 'library');
+  const tmpRoot = path.join(dataDir, 'tmp');
+  let running = false;
+  let wake = null;
+
+  const rowToJob = (r) => r && ({
+    id: r.id, url: r.url, status: r.status, progress: { done: r.done, total: r.total }, title: r.title, coverUrl: r.cover_url,
+    dramaId: r.drama_id, error: r.error, adapter: r.adapter, episodes: json(r.episodes, []), rightsConfirmed: !!r.rights_confirmed,
+    onDuplicate: r.on_duplicate, createdAt: r.created, updatedAt: r.updated,
+  });
+  const getRow = (id) => db.prepare('SELECT * FROM import_jobs WHERE id=?').get(id);
+  const save = (id, patch) => {
+    const cols = { status: 'status', done: 'done', total: 'total', title: 'title', cover_url: 'cover_url', drama_id: 'drama_id', error: 'error', adapter: 'adapter' };
+    const sets = []; const vals = [];
+    for (const [k, v] of Object.entries(patch)) { if (k === 'episodes') { sets.push('episodes=?'); vals.push(JSON.stringify(v)); } else if (cols[k]) { sets.push(`${cols[k]}=?`); vals.push(v); } }
+    sets.push('updated=?'); vals.push(now());
+    db.prepare(`UPDATE import_jobs SET ${sets.join(',')} WHERE id=?`).run(...vals, id);
+  };
+
+  // ---- duplicate detection
+  function findDuplicate({ norm, sourceId, title, count }) {
+    let d = db.prepare('SELECT id,title FROM dramas WHERE source_norm=?').get(norm);
+    if (d) return { dramaId: d.id, title: d.title, reason: 'same source URL' };
+    if (sourceId) { d = db.prepare('SELECT id,title FROM dramas WHERE source_id=?').get(sourceId); if (d) return { dramaId: d.id, title: d.title, reason: 'same source id' }; }
+    const nt = normalizeTitle(title);
+    for (const row of db.prepare('SELECT d.id,d.title,(SELECT COUNT(*) FROM episodes e WHERE e.drama_id=d.id) c FROM dramas d').all()) {
+      if (normalizeTitle(row.title) === nt && row.c === count) return { dramaId: row.id, title: row.title, reason: 'same title and episode count' };
+    }
+    return null;
+  }
+
+  // ---- public API
+  async function submit({ url, rightsConfirmed = false, rightsNote = '', onDuplicate = null }) {
+    url = String(url || '').trim();
+    if (!url) throw new ApiError(400, 'APP_INVALID_REQUEST', 'url is required.');
+    try { if (/^https?:/i.test(url) && isBlockedHost(new URL(url).hostname)) throw new ApiError(422, 'NOT_AUTHORIZED', 'This host serves content ripped from commercial short-drama apps without a license. It cannot be imported.'); }
+    catch (e) { if (e instanceof ApiError) throw e; throw new ApiError(400, 'APP_INVALID_REQUEST', 'Invalid URL.'); }
+    const norm = normalizeUrl(url);
+    const active = db.prepare(`SELECT id FROM import_jobs WHERE norm_url=? AND status IN (${ACTIVE.map(() => '?').join(',')})`).get(norm, ...ACTIVE);
+    if (active) throw new ApiError(409, 'DUPLICATE', 'This URL is already being imported.', { existingJobId: active.id });
+
+    const adapter = pickAdapter(url);
+    const ctx = { url, rightsConfirmed, rightsNote };
+    const meta = await adapter.fetchMetadata(ctx);
+    const eps = await adapter.listEpisodes(ctx);
+    if (!eps.length) throw new ApiError(422, 'UNSUPPORTED_SOURCE', 'No episodes found.');
+    await authorize(adapter, ctx); // throws NOT_AUTHORIZED / NEEDS_RIGHTS_CONFIRMATION
+    const dup = findDuplicate({ norm, sourceId: meta.sourceId, title: meta.title, count: eps.length });
+    if (dup && !onDuplicate) throw new ApiError(409, 'DUPLICATE', `Already in your library (${dup.reason}): "${dup.title}". Choose skip or merge.`, { existingDramaId: dup.dramaId });
+    if (dup && onDuplicate === 'skip') return { skipped: true, dramaId: dup.dramaId };
+
+    const id = rid('imp');
+    db.prepare(`INSERT INTO import_jobs(id,url,norm_url,status,done,total,title,cover_url,drama_id,adapter,rights_confirmed,rights_note,on_duplicate,episodes,created,updated)
+      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(id, url, norm, 'queued', 0, eps.length, meta.title, null, dup && onDuplicate === 'merge' ? dup.dramaId : null, adapter.id,
+      rightsConfirmed ? 1 : 0, rightsNote, onDuplicate, JSON.stringify(eps.map((e) => ({ number: e.number, title: e.title, status: 'pending', error: null }))), now(), now());
+    kick();
+    return { job: rowToJob(getRow(id)) };
+  }
+
+  const list = () => db.prepare('SELECT * FROM import_jobs ORDER BY created DESC LIMIT 100').all().map(rowToJob);
+  const get = (id) => rowToJob(getRow(id));
+  function retry(id) {
+    const r = getRow(id); if (!r) throw new ApiError(404, 'APP_NOT_FOUND', 'Job not found.');
+    if (ACTIVE.includes(r.status)) return rowToJob(r);
+    const eps = json(r.episodes, []).map((e) => (e.status === 'done' ? e : { ...e, status: 'pending', error: null }));
+    save(id, { status: 'queued', error: null, episodes: eps });
+    kick();
+    return get(id);
+  }
+  function remove(id) {
+    const r = getRow(id); if (!r) return;
+    if (ACTIVE.includes(r.status) && r.status !== 'queued') throw new ApiError(409, 'APP_CONFLICT', 'Job is running.');
+    db.prepare('DELETE FROM import_jobs WHERE id=?').run(id);
+  }
+
+  // ---- worker
+  function kick() { if (wake) wake(); else loop(); }
+  async function loop() {
+    if (running) return; running = true;
+    try {
+      for (;;) {
+        const next = db.prepare("SELECT id FROM import_jobs WHERE status='queued' ORDER BY created LIMIT 1").get();
+        if (!next) break;
+        try { await runJob(next.id); } catch (e) { log(`[import ${next.id}] crashed:`, e); save(next.id, { status: 'failed', error: e.message || String(e) }); }
+      }
+    } finally { running = false; }
+  }
+  function resumeOnStartup() {
+    db.prepare("UPDATE import_jobs SET status='queued' WHERE status IN ('fetching','extracting','validating','importing')").run();
+    for (const r of db.prepare("SELECT id,episodes FROM import_jobs WHERE status='queued'").all()) {
+      save(r.id, { episodes: json(r.episodes, []).map((e) => (e.status === 'importing' ? { ...e, status: 'pending' } : e)) });
+    }
+    kick();
+  }
+
+  async function withRetry(fn, label) {
+    let last;
+    for (let i = 0; i < ATTEMPTS; i++) {
+      try { return await fn(); } catch (e) {
+        last = e;
+        if (e instanceof ApiError && e.status < 500 && e.code !== 'UNREACHABLE') throw e; // hard refusals are not retried
+        log(`[import] ${label} attempt ${i + 1} failed: ${e.message}`);
+        if (i < ATTEMPTS - 1) await sleep(BACKOFF_MS * 4 ** i);
+      }
+    }
+    throw last;
+  }
+
+  async function runJob(id) {
+    const r = getRow(id); const url = r.url;
+    const adapter = pickAdapter(url);
+    const ctx = { url, rightsConfirmed: !!r.rights_confirmed, rightsNote: r.rights_note || '' };
+    try {
+      save(id, { status: 'fetching', error: null });
+      const meta = await withRetry(() => adapter.fetchMetadata(ctx), 'metadata');
+      save(id, { status: 'extracting', title: meta.title });
+      const eps = await withRetry(() => adapter.listEpisodes(ctx), 'episodes');
+      save(id, { status: 'validating' });
+      const auth = await authorize(adapter, ctx);
+
+      // register / merge the drama
+      let dramaId = getRow(id).drama_id;
+      if (!dramaId) {
+        const existing = db.prepare('SELECT id FROM dramas WHERE source_norm=?').get(r.norm_url);
+        dramaId = existing ? existing.id : `${slugify(meta.title)}-${Math.random().toString(36).slice(2, 6)}`;
+      }
+      if (!db.prepare('SELECT 1 FROM dramas WHERE id=?').get(dramaId)) {
+        db.prepare(`INSERT INTO dramas(id,title,summary,language,tags,year,added_at,source_url,source_norm,source_id,rights_level,rights_note,published)
+          VALUES(?,?,?,?,?,?,?,?,?,?,?,?,1)`).run(dramaId, meta.title, meta.description || '', meta.language || '', JSON.stringify(meta.tags || []), meta.year || null, now(), url, r.norm_url, meta.sourceId || null,
+          auth.level, `${auth.reason}`);
+      } else {
+        db.prepare('UPDATE dramas SET rights_level=?, rights_note=? WHERE id=?').run(auth.level, auth.reason, dramaId);
+      }
+      save(id, { drama_id: dramaId });
+
+      // reconcile discovered episodes with stored statuses (keeps finished ones on retry)
+      const prev = json(getRow(id).episodes, []);
+      const state = eps.map((e, i) => { const old = prev.find((p) => p.number === e.number) || prev[i]; return { number: e.number, title: e.title, status: old?.status === 'done' ? 'done' : 'pending', error: null, ref: e.ref }; });
+      save(id, { episodes: state, total: state.length, done: state.filter((e) => e.status === 'done').length });
+
+      // poster
+      if (meta.coverUrl) await importCover(dramaId, meta.coverUrl).catch((e) => log(`[import ${id}] cover skipped: ${e.message}`));
+
+      save(id, { status: 'importing' });
+      for (let i = 0; i < state.length; i++) {
+        const ep = state[i];
+        if (ep.status === 'done') continue;
+        if (db.prepare('SELECT 1 FROM episodes WHERE drama_id=? AND num=? AND video!=\'\'').get(dramaId, ep.number)) { ep.status = 'done'; save(id, { episodes: state, done: state.filter((e) => e.status === 'done').length }); continue; }
+        ep.status = 'importing'; save(id, { episodes: state });
+        try {
+          await withRetry(() => importEpisode({ adapter, ctx, dramaId, ep: eps[i], jobId: id, auth }), `episode ${ep.number}`);
+          ep.status = 'done'; ep.error = null;
+        } catch (e) { ep.status = 'failed'; ep.error = e.message || String(e); log(`[import ${id}] episode ${ep.number} failed: ${ep.error}`); }
+        save(id, { episodes: state, done: state.filter((x) => x.status === 'done').length });
+      }
+      if (!db.prepare("SELECT 1 FROM dramas WHERE id=? AND poster!=''").get(dramaId)) {
+        const first = db.prepare("SELECT thumb FROM episodes WHERE drama_id=? AND thumb!='' ORDER BY num LIMIT 1").get(dramaId);
+        if (first) { fs.copyFileSync(path.join(mediaDir, first.thumb), path.join(lib, dramaId, 'poster.jpg')); db.prepare("UPDATE dramas SET poster=? WHERE id=?").run(`library/${dramaId}/poster.jpg`, dramaId); }
+      }
+      const failed = state.filter((e) => e.status === 'failed');
+      if (failed.length) save(id, { status: 'failed', error: `${failed.length} of ${state.length} episode(s) failed. Use “Retry failed”.` });
+      else save(id, { status: 'done', error: null });
+      if (!state.some((e) => e.status === 'done') && !db.prepare('SELECT 1 FROM episodes WHERE drama_id=?').get(dramaId)) db.prepare('DELETE FROM dramas WHERE id=?').run(dramaId);
+    } catch (e) {
+      save(id, { status: 'failed', error: e instanceof ApiError ? `${e.code}: ${e.message}` : e.message || String(e) });
+    } finally { fs.rmSync(path.join(tmpRoot, id), { recursive: true, force: true }); }
+  }
+
+  async function importCover(dramaId, coverUrl) {
+    const dest = path.join(lib, dramaId, 'poster.jpg');
+    fs.mkdirSync(path.dirname(dest), { recursive: true });
+    let src = coverUrl;
+    if (/^https?:/i.test(coverUrl)) {
+      const { res, url } = await safeFetch(coverUrl, { asBuffer: false, timeoutMs: 20000 });
+      if (!res.ok || !/^image\//i.test(res.headers.get('content-type') || '')) throw new Error(`cover not an image (${res.status})`);
+      src = path.join(tmpRoot, `cover-${dramaId}`); fs.mkdirSync(tmpRoot, { recursive: true });
+      await pipeline(Readable.fromWeb(res.body), fs.createWriteStream(src));
+      void url;
+    }
+    await thumbnail(src, dest, 0); // converts any image to a 480px-wide jpg
+    db.prepare('UPDATE dramas SET poster=? WHERE id=?').run(`library/${dramaId}/poster.jpg`, dramaId);
+  }
+
+  async function importEpisode({ adapter, ctx, dramaId, ep, jobId, auth }) {
+    const stream = await adapter.resolveStream(ctx, ep);
+    const tmp = path.join(tmpRoot, jobId); fs.mkdirSync(tmp, { recursive: true });
+    const num = String(ep.number).padStart(3, '0');
+    let src;
+    if (stream.kind === 'file') src = stream.path;
+    else if (stream.kind === 'hls') { src = path.join(tmp, `e${num}.hls.mp4`); await downloadStreamToMp4(stream.url, src); }
+    else {
+      src = path.join(tmp, `e${num}.src`);
+      const { res } = await safeFetch(stream.url, { asBuffer: false, timeoutMs: 60000 });
+      if (!res.ok) throw new ApiError(res.status >= 500 ? 502 : 422, res.status >= 500 ? 'UNREACHABLE' : 'NOT_AUTHORIZED', `Source answered HTTP ${res.status}${[401, 403].includes(res.status) ? ' (access restricted — not bypassed)' : ''}.`);
+      const len = Number(res.headers.get('content-length') || 0);
+      if (len > MAX_BYTES) throw new ApiError(422, 'TOO_LARGE', 'File exceeds IMPORT_MAX_MB.');
+      let got = 0;
+      const limiter = async function* (s) { for await (const c of s) { got += c.length; if (got > MAX_BYTES) throw new ApiError(422, 'TOO_LARGE', 'File exceeds IMPORT_MAX_MB.'); yield c; } };
+      await pipeline(Readable.fromWeb(res.body), limiter, fs.createWriteStream(src));
+    }
+    const info = await probe(src); // rejects non-video / empty files
+    const rel = `library/${dramaId}/e${num}.mp4`; const dest = path.join(mediaDir, rel);
+    await makePlayableMp4(src, dest, info);
+    const thumbRel = `library/${dramaId}/e${num}.jpg`;
+    await thumbnail(dest, path.join(mediaDir, thumbRel), Math.min(1, info.duration / 10)).catch(() => {});
+    const id = `${dramaId}_e${ep.number}`;
+    db.prepare(`INSERT INTO episodes(id,drama_id,num,season,title,video,kind,duration_sec,thumb,published,source_ref)
+      VALUES(?,?,?,?,?,?,?,?,?,1,?) ON CONFLICT(id) DO UPDATE SET video=excluded.video,duration_sec=excluded.duration_sec,thumb=excluded.thumb,title=excluded.title`)
+      .run(id, dramaId, ep.number, ep.season || 1, ep.title || `Episode ${ep.number}`, rel, 'mp4', Math.round(info.duration), fs.existsSync(path.join(mediaDir, thumbRel)) ? thumbRel : '', String(ep.ref).slice(0, 500));
+    void auth;
+  }
+
+  return { submit, list, get, retry, remove, resumeOnStartup, kick };
+}

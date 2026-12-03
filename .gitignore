@@ -1,0 +1,9 @@
+backend/data/
+backend/media/library/
+backend/media/src/
+backend/media/inbox/
+backend/*.log
+backend/.env
+app/build/
+app/.dart_tool/
+*.log

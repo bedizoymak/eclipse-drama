@@ -1,0 +1,608 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:video_player/video_player.dart';
+
+import '../../app/app_runtime.dart';
+import '../../core/api/models.dart';
+import '../../core/i18n/app_strings.dart';
+import '../../theme/eclipse_theme.dart';
+
+/// Full-screen vertical episode feed: swipe up/down to change episode,
+/// auto-advances when an episode ends, preloads the next episode, and
+/// saves/resumes the playback position.
+class PlayerScreen extends StatefulWidget {
+  const PlayerScreen({
+    required this.dramaId,
+    required this.episodeId,
+    this.dramaTitle = '',
+    this.episodeTitle = 'Episode 1',
+    this.episodes = const [],
+    this.enableNativeVideo = true,
+    super.key,
+  });
+
+  final String dramaId;
+  final String episodeId;
+  final String dramaTitle;
+  final String episodeTitle;
+  final List<DramaEpisode> episodes;
+  final bool enableNativeVideo;
+
+  @override
+  State<PlayerScreen> createState() => _PlayerScreenState();
+}
+
+/// Per-episode playback state (authorization + video controller).
+class _EpisodeSession extends ChangeNotifier {
+  _EpisodeSession(this.episode);
+
+  final DramaEpisode episode;
+  PlayAuthorization? authorization;
+  VideoPlayerController? controller;
+  Object? error;
+  bool busy = false;
+  bool videoFailed = false;
+  bool ended = false;
+  bool resumed = false;
+  bool disposed = false;
+
+  void update() {
+    if (!disposed) notifyListeners();
+  }
+
+  @override
+  void dispose() {
+    disposed = true;
+    controller?.dispose();
+    controller = null;
+    super.dispose();
+  }
+}
+
+class _PlayerScreenState extends State<PlayerScreen>
+    with WidgetsBindingObserver {
+  late final PageController pageController;
+  late final List<DramaEpisode> feed;
+  final sessions = <String, _EpisodeSession>{};
+  int index = 0;
+  Timer? progressTimer;
+  bool initialized = false;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    final ready = widget.episodes.where((e) => e.ready).toList();
+    feed = ready.isEmpty
+        ? [
+            DramaEpisode(
+              episodeId: widget.episodeId,
+              episodeNumber: 1,
+              title: widget.episodeTitle,
+            ),
+          ]
+        : ready;
+    final start = feed.indexWhere((e) => e.episodeId == widget.episodeId);
+    index = start < 0 ? 0 : start;
+    pageController = PageController(initialPage: index);
+    progressTimer =
+        Timer.periodic(const Duration(seconds: 5), (_) => _saveProgress());
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (!initialized) {
+      initialized = true;
+      _activate(index);
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed) {
+      sessions[feed[index].episodeId]?.controller?.pause();
+      _saveProgress();
+    }
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    progressTimer?.cancel();
+    _saveProgress();
+    for (final s in sessions.values) {
+      s.dispose();
+    }
+    sessions.clear();
+    pageController.dispose();
+    super.dispose();
+  }
+
+  _EpisodeSession _sessionFor(int i) => sessions.putIfAbsent(
+        feed[i].episodeId,
+        () => _EpisodeSession(feed[i]),
+      );
+
+  void _saveProgress() {
+    if (!mounted) return;
+    final controller = sessions[feed[index].episodeId]?.controller;
+    if (controller == null || !controller.value.isInitialized) return;
+    AppRuntimeScope.maybeOf(context)?.saveProgress(
+      dramaId: widget.dramaId,
+      episodeId: feed[index].episodeId,
+      positionMs: controller.value.position.inMilliseconds,
+    );
+  }
+
+  /// Makes page [i] active: prepares/plays it and preloads the next one.
+  void _activate(int i) {
+    index = i;
+    _prepare(_sessionFor(i));
+    if (i + 1 < feed.length) _prepare(_sessionFor(i + 1)); // preload
+    // Free memory: keep only previous, current and next controllers.
+    for (final entry in sessions.entries.toList()) {
+      final pos = feed.indexWhere((e) => e.episodeId == entry.key);
+      if ((pos - i).abs() > 1 && entry.value.controller != null) {
+        entry.value.controller?.dispose();
+        entry.value.controller = null;
+        entry.value.authorization = null;
+        entry.value.ended = false;
+        entry.value.update();
+      }
+    }
+    _syncPlayback();
+    if (mounted) setState(() {});
+  }
+
+  void _syncPlayback() {
+    for (final entry in sessions.entries) {
+      final c = entry.value.controller;
+      if (c == null || !c.value.isInitialized) continue;
+      final active = entry.key == feed[index].episodeId;
+      if (active && !c.value.isPlaying && !entry.value.ended) {
+        c.play();
+      } else if (!active && c.value.isPlaying) {
+        c.pause();
+      }
+    }
+  }
+
+  Future<void> _prepare(_EpisodeSession s) async {
+    if (s.busy || (s.authorization != null && s.controller != null)) return;
+    s.busy = true;
+    s.error = null;
+    s.videoFailed = false;
+    s.update();
+    final runtime = AppRuntimeScope.of(context);
+    try {
+      var auth = await runtime.authorizePlayback(
+        dramaId: widget.dramaId,
+        episodeId: s.episode.episodeId,
+      );
+      if (playbackTokenNeedsRefresh(auth)) {
+        auth = await runtime.authorizePlayback(
+          dramaId: widget.dramaId,
+          episodeId: s.episode.episodeId,
+        );
+        if (playbackTokenNeedsRefresh(auth)) {
+          throw const AppApiException(
+            code: 'APP_PLAYBACK_TOKEN_FAILED',
+            message: 'Playback token expired after refresh.',
+          );
+        }
+      }
+      if (s.disposed || !mounted) return;
+      s.authorization = auth;
+      if (widget.enableNativeVideo) await _initController(s, auth, runtime);
+      if (s.episode.episodeId == feed[index].episodeId) {
+        runtime.recordPlayback(
+          dramaId: widget.dramaId,
+          dramaTitle: widget.dramaTitle,
+          episodeId: s.episode.episodeId,
+          episodeTitle: s.episode.title,
+        );
+      }
+    } catch (e) {
+      s.error = e;
+    } finally {
+      s.busy = false;
+      s.update();
+    }
+    if (mounted) _syncPlayback();
+  }
+
+  Future<void> _initController(
+    _EpisodeSession s,
+    PlayAuthorization auth,
+    AppRuntime runtime,
+  ) async {
+    final uri = Uri.tryParse(runtime.url(auth.playerUrl));
+    if (uri == null || !uri.hasScheme) {
+      s.videoFailed = true;
+      return;
+    }
+    final controller = VideoPlayerController.networkUrl(
+      uri,
+      formatHint: auth.kind == 'hls' ? VideoFormat.hls : null,
+    );
+    s.controller = controller;
+    try {
+      await controller.initialize();
+      await controller.setLooping(false);
+      final resume = runtime.resumePointFor(widget.dramaId);
+      if (!s.resumed &&
+          resume != null &&
+          resume.episodeId == s.episode.episodeId &&
+          resume.positionMs > 1500 &&
+          resume.positionMs < controller.value.duration.inMilliseconds - 3000) {
+        s.resumed = true;
+        await controller.seekTo(Duration(milliseconds: resume.positionMs));
+      }
+      controller.addListener(() => _onTick(s));
+    } catch (_) {
+      s.videoFailed = true;
+      s.controller = null;
+      await controller.dispose();
+    }
+  }
+
+  void _onTick(_EpisodeSession s) {
+    final c = s.controller;
+    if (!mounted || s.disposed || c == null || s.ended) return;
+    final v = c.value;
+    if (!v.isInitialized || v.duration == Duration.zero) return;
+    final finished =
+        v.position >= v.duration - const Duration(milliseconds: 250);
+    if (finished && s.episode.episodeId == feed[index].episodeId) {
+      s.ended = true;
+      _saveProgress();
+      _goNext();
+    }
+  }
+
+  void _goNext() {
+    if (index + 1 < feed.length) {
+      pageController.nextPage(
+        duration: const Duration(milliseconds: 350),
+        curve: Curves.easeOutCubic,
+      );
+    }
+  }
+
+  void _jumpTo(int i) => pageController.animateToPage(
+        i,
+        duration: const Duration(milliseconds: 350),
+        curve: Curves.easeOutCubic,
+      );
+
+  Future<void> _showEpisodeList(AppStrings strings) {
+    return showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      builder: (sheet) => SafeArea(
+        child: ListView.builder(
+          shrinkWrap: true,
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 18),
+          itemCount: feed.length,
+          itemBuilder: (context, i) {
+            final selected = i == index;
+            return ListTile(
+              leading: Icon(
+                selected
+                    ? Icons.play_circle_fill_rounded
+                    : Icons.play_circle_outline,
+                color: EclipseColors.primary,
+              ),
+              title: Text(feed[i].title),
+              trailing: selected ? const Icon(Icons.check_rounded) : null,
+              onTap: () {
+                Navigator.of(sheet).pop();
+                if (!selected) _jumpTo(i);
+              },
+            );
+          },
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final runtime = AppRuntimeScope.of(context);
+    final strings = runtime.strings;
+    final isFavorite = runtime.isFavorite(widget.dramaId);
+    final title = '${widget.dramaTitle} · ${feed[index].title}';
+    return Scaffold(
+      backgroundColor: Colors.black,
+      body: Stack(
+        children: [
+          Positioned.fill(
+            child: PageView.builder(
+              controller: pageController,
+              scrollDirection: Axis.vertical,
+              itemCount: feed.length,
+              onPageChanged: (i) {
+                _saveProgress();
+                _activate(i);
+              },
+              itemBuilder: (context, i) {
+                final session = _sessionFor(i);
+                return _EpisodePage(
+                  key: ValueKey(session.episode.episodeId),
+                  session: session,
+                  strings: strings,
+                  enableNativeVideo: widget.enableNativeVideo,
+                  onRetry: () {
+                    session.error = null;
+                    _prepare(session);
+                  },
+                );
+              },
+            ),
+          ),
+          SafeArea(
+            child: Stack(
+              children: [
+                Positioned(
+                  top: 4,
+                  left: 4,
+                  child: IconButton(
+                    onPressed: () => Navigator.of(context).pop(),
+                    icon: const Icon(Icons.arrow_back, color: Colors.white),
+                  ),
+                ),
+                Positioned(
+                  right: 12,
+                  bottom: 96,
+                  child: Column(
+                    children: [
+                      _ActionButton(
+                        tooltip: strings.favorites,
+                        onPressed: () => runtime.toggleFavorite(
+                          CatalogDrama(
+                            dramaId: widget.dramaId,
+                            title: widget.dramaTitle,
+                          ),
+                        ),
+                        icon: Icon(
+                          isFavorite ? Icons.favorite : Icons.favorite_border,
+                          color: isFavorite
+                              ? EclipseColors.primary
+                              : Colors.white,
+                        ),
+                        label: strings.favorites,
+                      ),
+                      const SizedBox(height: 16),
+                      _ActionButton(
+                        tooltip: strings.episodeList,
+                        onPressed: () => _showEpisodeList(strings),
+                        icon: const Icon(Icons.list_alt),
+                        label: '${index + 1}/${feed.length}',
+                      ),
+                    ],
+                  ),
+                ),
+                Positioned(
+                  left: 16,
+                  right: 84,
+                  bottom: 28,
+                  child: IgnorePointer(
+                    child: Text(
+                      title,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 17,
+                        fontWeight: FontWeight.w800,
+                        shadows: [Shadow(blurRadius: 6)],
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _EpisodePage extends StatelessWidget {
+  const _EpisodePage({
+    required this.session,
+    required this.strings,
+    required this.enableNativeVideo,
+    required this.onRetry,
+    super.key,
+  });
+
+  final _EpisodeSession session;
+  final AppStrings strings;
+  final bool enableNativeVideo;
+  final VoidCallback onRetry;
+
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: session,
+      builder: (context, _) {
+        final controller = session.controller;
+        final ready = controller != null && controller.value.isInitialized;
+        return Stack(
+          fit: StackFit.expand,
+          children: [
+            const ColoredBox(color: Colors.black),
+            if (ready)
+              GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: () => controller.value.isPlaying
+                    ? controller.pause()
+                    : controller.play(),
+                child: FittedBox(
+                  fit: BoxFit.cover,
+                  clipBehavior: Clip.hardEdge,
+                  child: SizedBox(
+                    width: controller.value.size.width,
+                    height: controller.value.size.height,
+                    child: VideoPlayer(controller),
+                  ),
+                ),
+              ),
+            if (ready)
+              ValueListenableBuilder<VideoPlayerValue>(
+                valueListenable: controller,
+                builder: (context, value, _) => IgnorePointer(
+                  child: AnimatedOpacity(
+                    opacity: value.isPlaying ? 0 : 1,
+                    duration: const Duration(milliseconds: 150),
+                    child: const Center(
+                      child: Icon(Icons.play_arrow_rounded,
+                          size: 84, color: Colors.white70),
+                    ),
+                  ),
+                ),
+              ),
+            if (ready)
+              Positioned(
+                left: 0,
+                right: 0,
+                bottom: 0,
+                child: VideoProgressIndicator(
+                  controller,
+                  allowScrubbing: true,
+                  padding: const EdgeInsets.only(top: 14),
+                  colors: const VideoProgressColors(
+                    playedColor: EclipseColors.primary,
+                    bufferedColor: Colors.white24,
+                    backgroundColor: Colors.white12,
+                  ),
+                ),
+              ),
+            Center(child: _status()),
+          ],
+        );
+      },
+    );
+  }
+
+  Widget _status() {
+    if (session.busy) {
+      return Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const CircularProgressIndicator(color: Colors.white),
+          const SizedBox(height: 12),
+          Text(strings.preparingVideo,
+              style: const TextStyle(
+                  color: Colors.white, fontWeight: FontWeight.w800)),
+        ],
+      );
+    }
+    if (session.error != null) {
+      return _Card(children: [
+        Text(
+          playbackErrorMessage(strings, session.error),
+          textAlign: TextAlign.center,
+          style: const TextStyle(color: Colors.white),
+        ),
+        const SizedBox(height: 14),
+        FilledButton(onPressed: onRetry, child: Text(strings.retry)),
+      ]);
+    }
+    if (session.videoFailed ||
+        (!enableNativeVideo && session.authorization != null)) {
+      return _Card(children: [
+        const Icon(Icons.videocam_off_outlined, size: 48, color: Colors.white),
+        const SizedBox(height: 8),
+        Text(strings.playbackFallback,
+            textAlign: TextAlign.center,
+            style: const TextStyle(color: Colors.white70)),
+        const SizedBox(height: 12),
+        FilledButton(onPressed: onRetry, child: Text(strings.retry)),
+      ]);
+    }
+    return const SizedBox.shrink();
+  }
+}
+
+class _Card extends StatelessWidget {
+  const _Card({required this.children});
+
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      margin: const EdgeInsets.symmetric(horizontal: 32),
+      padding: const EdgeInsets.all(20),
+      decoration: BoxDecoration(
+        color: Colors.black.withValues(alpha: 0.62),
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: Colors.white24),
+      ),
+      child: Column(mainAxisSize: MainAxisSize.min, children: children),
+    );
+  }
+}
+
+class _ActionButton extends StatelessWidget {
+  const _ActionButton({
+    required this.tooltip,
+    required this.onPressed,
+    required this.icon,
+    required this.label,
+  });
+
+  final String tooltip;
+  final VoidCallback? onPressed;
+  final Widget icon;
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      children: [
+        IconButton.filled(
+          tooltip: tooltip,
+          onPressed: onPressed,
+          style: IconButton.styleFrom(
+            backgroundColor: Colors.black.withValues(alpha: 0.34),
+            foregroundColor: Colors.white,
+          ),
+          icon: icon,
+        ),
+        const SizedBox(height: 4),
+        Text(label,
+            style: const TextStyle(
+                color: Colors.white, fontSize: 11, fontWeight: FontWeight.w800)),
+      ],
+    );
+  }
+}
+
+String playbackErrorMessage(AppStrings strings, Object? error) {
+  if (error is AppApiException) {
+    return switch (error.code) {
+      'APP_EPISODE_NOT_READY' => strings.episodeNotReady,
+      'APP_NOT_FOUND' || 'APP_DRAMA_NOT_AVAILABLE' => strings.notAuthorized,
+      'APP_PLAYBACK_TOKEN_FAILED' => strings.playbackTokenFailed,
+      _ => strings.serviceMaintenance,
+    };
+  }
+  return strings.serviceMaintenance;
+}
+
+bool playbackTokenNeedsRefresh(
+  PlayAuthorization authorization, {
+  DateTime? now,
+  Duration refreshBefore = const Duration(seconds: 30),
+}) {
+  final expiresAt = DateTime.tryParse(authorization.tokenExpiresAt);
+  if (expiresAt == null) return true;
+  final threshold = (now ?? DateTime.now().toUtc()).add(refreshBefore);
+  return !expiresAt.toUtc().isAfter(threshold);
+}

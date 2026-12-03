@@ -1,0 +1,4 @@
+APP_DISPLAY_NAME=Eclipse Drama
+APP_BUNDLE_IDENTIFIER=com.eclipsemuhendislik.drama
+APP_DEEP_LINK_SCHEME=eclipsedrama
+ASSETCATALOG_COMPILER_APPICON_NAME=AppIcon

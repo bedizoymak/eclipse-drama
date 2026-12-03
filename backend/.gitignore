@@ -1,0 +1,6 @@
+data/
+media/library/
+media/src/
+media/inbox/
+*.log
+.env

@@ -1,0 +1,12 @@
+services:
+  eclipse-backend:
+    build: .
+    restart: unless-stopped
+    ports: ["8080:8080"]
+    environment:
+      PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-http://localhost:8080}
+      ACCESS_PASSWORD: ${ACCESS_PASSWORD:?set ACCESS_PASSWORD in .env}
+    volumes:
+      - eclipse-data:/data
+volumes:
+  eclipse-data:

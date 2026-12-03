@@ -1,0 +1,12 @@
+Eclipse Drama
+Copyright 2026 Eclipse Mühendislik
+
+This product is a modified derivative of "short-drama-whitelabel-mobile"
+(https://github.com/tokenstarai/short-drama-whitelabel-mobile), originally
+licensed under the Apache License, Version 2.0 (see LICENSE).
+
+Changes made: removed all vendor branding, payments/wallet/IAP and multi-tenant
+flavors; replaced the vendor "tenant edge" API client with a client for a
+self-hosted backend (bearer-token, single user); rewrote the player as a
+full-screen vertical feed with auto-next, preloading and resume; added
+drama URL import UI; Turkish + English localization.

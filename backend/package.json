@@ -1,0 +1,10 @@
+{
+  "name": "eclipse-drama-backend",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "description": "Private single-user streaming backend for Eclipse Drama (no npm dependencies; needs Node >= 22 and ffmpeg).",
+  "scripts": { "start": "node server.mjs", "test": "node --test test/" },
+  "engines": { "node": ">=22.5" },
+  "license": "Apache-2.0"
+}
