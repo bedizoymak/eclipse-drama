@@ -31,12 +31,12 @@ services:
     restart: unless-stopped
     environment:
       MEDIA_DIR: /data/media
-      CPU_THREADS: "4"
+      CPU_THREADS: "2"
       WHISPER_MODEL: ${WHISPER_MODEL:-small}
     volumes:
       - eclipse-data:/data:ro
       - stt-models:/models
-    cpus: 4
+    cpus: 2
     mem_limit: 5g
     networks: [eclipse]
   # Local LLM server (Ollama) used when LLM_BASE_URL points at it. Capped; not published to the host.
