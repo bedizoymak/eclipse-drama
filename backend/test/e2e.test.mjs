@@ -219,3 +219,20 @@ test('re-import adds subtitles to episodes that were imported earlier without th
   const ep = (await api('GET', `/dramas/${first.dramaId}`)).body.drama.episodes[0];
   assert.equal(ep.subtitles.length, 1); assert.match(await (await fetch(ep.subtitles[0].url)).text(), /Gec geldi/);
 });
+
+test('panel API: add / replace / delete a subtitle on a single episode', async () => {
+  const d = (await api('GET', '/catalog')).body.items.find((x) => x.title === 'Subbed');
+  const url = (q) => `${BASE}/dramas/${d.dramaId}/episodes/1/subtitle${q}`;
+  const srt = '1' + String.fromCharCode(10) + '00:00:00,000 --> 00:00:01,000' + String.fromCharCode(10) + 'Ingilizce satir' + String.fromCharCode(10);
+  const add = await fetch(url('?lang=de'), { method: 'POST', headers: { authorization: `Bearer ${token}` }, body: srt });
+  assert.equal(add.status, 200);
+  let ep = (await api('GET', `/dramas/${d.dramaId}`)).body.drama.episodes.find((e) => e.episodeNumber === 1);
+  assert.deepEqual(ep.subtitles.map((x) => x.lang).sort(), ['de', 'tr']);
+  assert.match(await (await fetch(ep.subtitles.find((x) => x.lang === 'de').url)).text(), /Ingilizce satir/);
+  assert.equal((await fetch(url('?lang=de'), { method: 'POST', headers: { authorization: `Bearer ${token}` }, body: 'not a subtitle' })).status, 400);
+  assert.equal((await fetch(url('?lang=de'), { method: 'POST', body: srt })).status, 401);
+  const del = await fetch(`${BASE}/dramas/${d.dramaId}/episodes/1/subtitle/de`, { method: 'DELETE', headers: { authorization: `Bearer ${token}` } });
+  assert.equal(del.status, 200);
+  ep = (await api('GET', `/dramas/${d.dramaId}`)).body.drama.episodes.find((e) => e.episodeNumber === 1);
+  assert.deepEqual(ep.subtitles.map((x) => x.lang), ['tr']);
+});

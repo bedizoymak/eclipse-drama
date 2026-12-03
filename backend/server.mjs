@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { ApiError, json, normalizeUrl, now, rid, sha } from './lib/util.mjs';
 import { createImporter } from './lib/importer.mjs';
 import { ADAPTERS } from './lib/adapters.mjs';
-import { toolsAvailable, thumbnail } from './lib/media.mjs';
+import { toolsAvailable, thumbnail, toVtt } from './lib/media.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DATA_DIR = path.resolve(process.env.DATA_DIR || path.join(__dirname, 'data'));
@@ -135,6 +135,25 @@ route('POST', '/dramas/([^/]+)/cover', async (req, ctx, id) => {
   db.prepare('UPDATE dramas SET poster=? WHERE id=?').run(rel, id);
   return ok({});
 }, { raw: true });
+// manual subtitle management per episode (panel)
+const epRow = (dramaId, num) => { const e = /^[a-z0-9-]+$/i.test(dramaId) && db.prepare('SELECT * FROM episodes WHERE drama_id=? AND num=?').get(dramaId, Number(num)); if (!e) throw new ApiError(404, 'APP_NOT_FOUND', 'Episode not found.'); return e; };
+route('POST', '/dramas/([^/]+)/episodes/([0-9]+)/subtitle', async (req, ctx, id, num) => {
+  const e = epRow(id, num);
+  const lang = (ctx.url.searchParams.get('lang') || 'tr').toLowerCase().replace(/[^a-z-]/g, '').slice(0, 8) || 'tr';
+  const tmp = path.join(MEDIA_DIR, 'src', `sub-${id}-${Date.now()}`); fs.mkdirSync(path.dirname(tmp), { recursive: true });
+  await new Promise((resolve, reject) => { const w = fs.createWriteStream(tmp); req.pipe(w); w.on('finish', resolve); w.on('error', reject); req.on('error', reject); });
+  const rel = `library/${id}/e${String(e.num).padStart(3, '0')}.${lang}.vtt`;
+  try { await toVtt(tmp, path.join(MEDIA_DIR, rel)); } catch { throw new ApiError(400, 'APP_INVALID_REQUEST', 'Not a valid subtitle file (.vtt/.srt/.ass).'); } finally { fs.rmSync(tmp, { force: true }); }
+  const subs = json(e.subtitles, []).filter((t) => t.lang !== lang).concat([{ lang, label: lang.toUpperCase(), file: rel }]);
+  db.prepare('UPDATE episodes SET subtitles=? WHERE id=?').run(JSON.stringify(subs), e.id);
+  return ok({ lang });
+}, { raw: true });
+route('DELETE', '/dramas/([^/]+)/episodes/([0-9]+)/subtitle/([a-z-]+)', (req, ctx, id, num, lang) => {
+  const e = epRow(id, num); const subs = json(e.subtitles, []);
+  for (const t of subs.filter((t) => t.lang === lang)) fs.rmSync(path.join(MEDIA_DIR, t.file), { force: true });
+  db.prepare('UPDATE episodes SET subtitles=? WHERE id=?').run(JSON.stringify(subs.filter((t) => t.lang !== lang)), e.id);
+  return ok({});
+});
 route('DELETE', '/dramas/([^/]+)', (req, ctx, id) => {
   db.prepare('DELETE FROM episodes WHERE drama_id=?').run(id); db.prepare('DELETE FROM dramas WHERE id=?').run(id);
   db.prepare('DELETE FROM favorites WHERE drama_id=?').run(id); db.prepare('DELETE FROM history WHERE drama_id=?').run(id);
