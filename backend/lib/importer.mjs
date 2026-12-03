@@ -216,7 +216,11 @@ export function createImporter({ db, mediaDir, dataDir, log = console.log }) {
       if (rest !== '' && !/^[._-]/.test(rest)) continue; // 'Bolum 1' must not match 'Bolum 10.vtt'
       const lang = rest.replace(/^[._-]+/, '').toLowerCase() || 'tr';
       const rel = `library/${dramaId}/e${num}.${lang}.vtt`;
-      try { await toVtt(path.join(dir, f), path.join(mediaDir, rel)); subs.push({ lang, label: lang.toUpperCase(), file: rel }); } catch (e) { log(`[import ${jobId}] subtitle ${f} skipped: ${e.message}`); }
+      try {
+        await toVtt(path.join(dir, f), path.join(mediaDir, rel));
+        if (!fs.readFileSync(path.join(mediaDir, rel), 'utf8').includes('-->')) { fs.rmSync(path.join(mediaDir, rel), { force: true }); throw new Error('no readable subtitle lines (file is empty or scrambled)'); }
+        subs.push({ lang, label: lang.toUpperCase(), file: rel });
+      } catch (e) { log(`[import ${jobId}] subtitle ${f} skipped: ${e.message}`); }
     }
     return subs;
   }

@@ -236,3 +236,11 @@ test('panel API: add / replace / delete a subtitle on a single episode', async (
   ep = (await api('GET', `/dramas/${d.dramaId}`)).body.drama.episodes.find((e) => e.episodeNumber === 1);
   assert.deepEqual(ep.subtitles.map((x) => x.lang), ['tr']);
 });
+
+test('scrambled/empty subtitle files are not attached', async () => {
+  const dir = path.join(tmp, 'inbox', 'Scrambled'); fs.mkdirSync(dir, { recursive: true });
+  fs.copyFileSync(path.join(tmp, 'fixtures', 'a.mp4'), path.join(dir, 'Bolum 1.mp4'));
+  fs.writeFileSync(path.join(dir, 'Bolum 1.vtt'), Buffer.concat([Buffer.from('WEBVTT' + String.fromCharCode(10, 10)), Buffer.from([0xff, 0xfe, 0x80, 0x00, 0x91, 0xa7, 0x01, 0x02])]));
+  const job = await waitJob((await api('POST', '/imports', { url: 'folder:Scrambled' })).body.job.id); assert.equal(job.status, 'done');
+  assert.equal((await api('GET', `/dramas/${job.dramaId}`)).body.drama.episodes[0].subtitles.length, 0);
+});

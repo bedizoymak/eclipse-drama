@@ -143,7 +143,7 @@ route('POST', '/dramas/([^/]+)/episodes/([0-9]+)/subtitle', async (req, ctx, id,
   const tmp = path.join(MEDIA_DIR, 'src', `sub-${id}-${Date.now()}`); fs.mkdirSync(path.dirname(tmp), { recursive: true });
   await new Promise((resolve, reject) => { const w = fs.createWriteStream(tmp); req.pipe(w); w.on('finish', resolve); w.on('error', reject); req.on('error', reject); });
   const rel = `library/${id}/e${String(e.num).padStart(3, '0')}.${lang}.vtt`;
-  try { await toVtt(tmp, path.join(MEDIA_DIR, rel)); } catch { throw new ApiError(400, 'APP_INVALID_REQUEST', 'Not a valid subtitle file (.vtt/.srt/.ass).'); } finally { fs.rmSync(tmp, { force: true }); }
+  try { await toVtt(tmp, path.join(MEDIA_DIR, rel)); if (!fs.readFileSync(path.join(MEDIA_DIR, rel), 'utf8').includes('-->')) throw new Error('empty'); } catch { fs.rmSync(path.join(MEDIA_DIR, rel), { force: true }); throw new ApiError(400, 'APP_INVALID_REQUEST', 'Not a readable subtitle file (.vtt/.srt/.ass with text lines).'); } finally { fs.rmSync(tmp, { force: true }); }
   const subs = json(e.subtitles, []).filter((t) => t.lang !== lang).concat([{ lang, label: lang.toUpperCase(), file: rel }]);
   db.prepare('UPDATE episodes SET subtitles=? WHERE id=?').run(JSON.stringify(subs), e.id);
   return ok({ lang });
