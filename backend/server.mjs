@@ -7,6 +7,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import { ApiError, json, normalizeUrl, now, rid, sha } from './lib/util.mjs';
 import { createImporter } from './lib/importer.mjs';
+import { createAutoSubs } from './lib/autosubs.mjs';
 import { ADAPTERS } from './lib/adapters.mjs';
 import { toolsAvailable, thumbnail, toVtt } from './lib/media.mjs';
 
@@ -52,6 +53,7 @@ CREATE TABLE IF NOT EXISTS import_jobs(id TEXT PRIMARY KEY,url TEXT,norm_url TEX
 
 try { db.exec("ALTER TABLE episodes ADD COLUMN subtitles TEXT DEFAULT '[]'"); } catch { /* already migrated */ }
 const importer = createImporter({ db, mediaDir: MEDIA_DIR, dataDir: DATA_DIR });
+const autoSubs = createAutoSubs({ db, mediaDir: MEDIA_DIR });
 
 // ---- auth (single user): password -> HMAC-signed bearer token; media gets per-file signed URLs
 const b64 = (s) => Buffer.from(s).toString('base64url');
@@ -135,6 +137,14 @@ route('POST', '/dramas/([^/]+)/cover', async (req, ctx, id) => {
   db.prepare('UPDATE dramas SET poster=? WHERE id=?').run(rel, id);
   return ok({});
 }, { raw: true });
+// automatic subtitles (speech-to-text + translation to Turkish, runs on this server)
+route('POST', '/dramas/([^/]+)/auto-subtitles', (req, ctx, id) => {
+  if (!/^[a-z0-9-]+$/i.test(id) || !db.prepare('SELECT 1 FROM dramas WHERE id=?').get(id)) throw new ApiError(404, 'APP_NOT_FOUND', 'Not found.');
+  const b = ctx.body || {};
+  const nums = Array.isArray(b.episodes) ? b.episodes.map(Number).filter(Number.isInteger) : null;
+  return ok({ queued: autoSubs.enqueue(id, nums, b.force === true) });
+});
+route('GET', '/dramas/([^/]+)/auto-subtitles', (req, ctx, id) => ok({ jobs: autoSubs.list(id) }));
 // manual subtitle management per episode (panel)
 const epRow = (dramaId, num) => { const e = /^[a-z0-9-]+$/i.test(dramaId) && db.prepare('SELECT * FROM episodes WHERE drama_id=? AND num=?').get(dramaId, Number(num)); if (!e) throw new ApiError(404, 'APP_NOT_FOUND', 'Episode not found.'); return e; };
 route('POST', '/dramas/([^/]+)/episodes/([0-9]+)/subtitle', async (req, ctx, id, num) => {
@@ -257,6 +267,7 @@ const server = http.createServer(async (req, res) => {
 });
 
 importer.resumeOnStartup();
+autoSubs.resumeOnStartup();
 server.listen(PORT, () => {
   console.log(`Eclipse Drama backend on ${PUBLIC_BASE_URL}  (data: ${DATA_DIR}, media: ${MEDIA_DIR})`);
   if (!process.env.ACCESS_PASSWORD) console.log(`Access password is stored in ${secretsFile} (ACCESS_PASSWORD).`);

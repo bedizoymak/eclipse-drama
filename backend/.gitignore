@@ -5,3 +5,4 @@ media/inbox/
 *.log
 .env
 .prod-password.txt
+stt-build.log

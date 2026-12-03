@@ -66,7 +66,7 @@ async function refresh(){if(!T)return;try{
   ${j.episodes.filter(e=>e.status==='failed').map(e=>`<div class="st-failed" style="width:100%"><small>ep ${e.number}: ${esc(e.error)}</small></div>`).join('')}</div>`).join(''):'No imports yet.';
  const {items}=await api('GET','/catalog');
  $('dramas').innerHTML=items.length?'<table>'+items.map(d=>`<tr><td>${d.posterUrl?`<img src="${esc(d.posterUrl)}" style="width:38px;height:56px;object-fit:cover;border-radius:4px;float:left;margin-right:8px">`:''}<b>${esc(d.title)}</b><br><small>${d.readyEpisodeCount}/${d.episodeCount} eps · ${esc((d.tags||[]).join(', '))} · rights: ${esc(d.rights||'?')}</small></td>
-  <td><button class="sec" onclick="toggleEps('${d.dramaId}')">Bölümler</button> <button class="sec" onclick="cov('${d.dramaId}')">Kapak</button> <button class="sec" onclick="ren('${d.dramaId}','${esc(d.title).replace(/'/g,'&#39;')}')">Rename</button> <button class="sec" onclick="delD('${d.dramaId}')">Delete</button></td></tr><tr id="eps-${d.dramaId}" style="display:none"><td colspan="2"></td></tr>`).join('')+'</table>':'Library is empty.';
+  <td><button class="sec" onclick="autoSub('${d.dramaId}')" title="Sesi yazıya çevirir, Türkçe altyazı üretir">Otomatik altyazı</button> <button class="sec" onclick="toggleEps('${d.dramaId}')">Bölümler</button> <button class="sec" onclick="cov('${d.dramaId}')">Kapak</button> <button class="sec" onclick="ren('${d.dramaId}','${esc(d.title).replace(/'/g,'&#39;')}')">Rename</button> <button class="sec" onclick="delD('${d.dramaId}')">Delete</button></td></tr><tr id="eps-${d.dramaId}" style="display:none"><td colspan="2"></td></tr>`).join('')+'</table>':'Library is empty.';
  open.forEach(loadEps);
  }catch(e){}}
 async function retry(id){await api('POST','/imports/'+id+'/retry');refresh()}
@@ -75,13 +75,15 @@ function cov(id){const i=document.createElement('input');i.type='file';i.accept=
 const open=new Set();
 async function toggleEps(id){const row=$('eps-'+id);if(!row)return;if(open.has(id)){open.delete(id);row.style.display='none';return}open.add(id);await loadEps(id)}
 async function loadEps(id){const row=$('eps-'+id);if(!row)return;row.style.display='';const cell=row.firstElementChild;
- try{const {drama}=await api('GET','/dramas/'+id);
+ try{const {drama}=await api('GET','/dramas/'+id);const J={};((await api('GET','/dramas/'+id+'/auto-subtitles')).jobs||[]).forEach(j=>J[j.num]=j);
+  const jt=n=>{const j=J[n];if(!j)return '';return j.status==='pending'?' <small class="muted">· sırada</small>':j.status==='running'?' <small style="color:#fbbf24">· çevriliyor…</small>':j.status==='failed'?' <small class="st-failed">· hata: '+esc(j.error||'')+'</small>':j.status==='done'?' <small class="st-done">· otomatik ('+esc(j.language||'?')+'→tr)</small>':''};
   cell.innerHTML='<table>'+drama.episodes.map(e=>`<tr><td>${e.episodeNumber}</td><td>${esc(e.title)}<br><small>${Math.round(e.durationSec)} sn${e.ready?'':' · hazırlanıyor'}</small></td>
-   <td>${e.subtitles.length?e.subtitles.map(t=>`<span class="pill">${esc(t.label)} <a href="${esc(t.url)}" target="_blank" style="color:#9cf">aç</a> <a href="#" style="color:#f87171" onclick="event.preventDefault();delSub('${id}',${e.episodeNumber},'${esc(t.lang)}')">×</a></span>`).join(' '):'<small class="muted">altyazı yok</small>'}</td>
+   <td>${e.subtitles.length?e.subtitles.map(t=>`<span class="pill">${esc(t.label)} <a href="${esc(t.url)}" target="_blank" style="color:#9cf">aç</a> <a href="#" style="color:#f87171" onclick="event.preventDefault();delSub('${id}',${e.episodeNumber},'${esc(t.lang)}')">×</a></span>`).join(' '):'<small class="muted">altyazı yok</small>'}${jt(e.episodeNumber)}</td>
    <td><button class="sec" onclick="addSub('${id}',${e.episodeNumber})">Altyazı ekle</button></td></tr>`).join('')+'</table>'
  }catch(x){cell.textContent=x.error?.message||'Yüklenemedi'}}
 function addSub(id,num){const lang=(prompt('Dil kodu (tr, en ...)','tr')||'').trim();if(!lang)return;const i=document.createElement('input');i.type='file';i.accept='.vtt,.srt,.ass';i.onchange=async()=>{if(!i.files[0])return;try{await api('POST','/dramas/'+id+'/episodes/'+num+'/subtitle?lang='+encodeURIComponent(lang),i.files[0],true);msg('Altyazı eklendi (bölüm '+num+', '+lang+').');loadEps(id)}catch(e){msg(e.error?.message||'Altyazı yüklenemedi')}};i.click()}
 async function delSub(id,num,lang){if(!confirm('Bu altyazı silinsin mi?'))return;try{await api('DELETE','/dramas/'+id+'/episodes/'+num+'/subtitle/'+lang);loadEps(id)}catch(e){msg(e.error?.message||'Silinemedi')}}
+async function autoSub(id){if(!confirm('Altyazısı olmayan bölümlerin sesi yazıya çevrilip Türkçe altyazı üretilecek. Bölüm başına birkaç dakika sürebilir. Başlatılsın mı?'))return;try{const r=await api('POST','/dramas/'+id+'/auto-subtitles',{});msg(r.queued+' bölüm kuyruğa alındı. Durumu Bölümler listesinden izle.');open.add(id);loadEps(id)}catch(e){msg(e.error?.message||'Başlatılamadı')}}
 async function ren(id,t){const n=prompt('Title',t);if(n){await api('PATCH','/dramas/'+id,{title:n});refresh()}}
 async function delD(id){if(confirm('Delete this drama and its files?')){await api('DELETE','/dramas/'+id);refresh()}}
 wireUploader();refresh();setInterval(refresh,2500);
