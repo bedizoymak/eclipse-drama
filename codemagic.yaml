@@ -1,5 +1,5 @@
 # Eclipse Drama -> internal TestFlight. Same pipeline/secrets as EclipseAI:
-# signing + upload secrets come only from the Codemagic variable group `tekkart_asc`
+# signing + upload secrets come only from the Codemagic variable group `eclipse_drama_asc`
 # (APP_STORE_CONNECT_ISSUER_ID, _KEY_IDENTIFIER, _PRIVATE_KEY, CERTIFICATE_PRIVATE_KEY). Nothing secret lives in this repo.
 workflows:
   ios-testflight-internal:
@@ -12,7 +12,7 @@ workflows:
       flutter: stable
       cocoapods: default
       groups:
-        - tekkart_asc
+        - eclipse_drama_asc
       vars:
         BUNDLE_ID: com.eclipsemuhendislik.drama
         API_BASE: https://drama.eclipsemuhendislik.com
