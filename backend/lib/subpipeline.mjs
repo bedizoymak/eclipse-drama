@@ -21,6 +21,16 @@ const STOP = new Set('that this with have from they their there what when where 
 const asList = (x) => (Array.isArray(x) ? x : x && typeof x === 'object' ? (x.name || x.term || x.speaker ? [x] : Object.values(x)) : typeof x === 'string' && clean(x) ? [x] : []);
 const asStrings = (x) => (Array.isArray(x) ? x : typeof x === 'string' ? [x] : x && typeof x === 'object' ? Object.entries(x).map(([k, v]) => `${k}: ${v}`) : []).map((v) => clean(typeof v === 'string' ? v : JSON.stringify(v))).filter(Boolean);
 const asText = (x) => clean(typeof x === 'string' ? x : Array.isArray(x) ? x.join(' ') : '');
+// Small models put endearments, titles and descriptions into the character list. Only proper names (every word capitalised, not a known title/endearment) are kept.
+const NOT_NAMES = new Set('sweetheart darling babe baby honey dear mouse boss sir madam miss mister master mistress lord lady steward servant maid guard soldier officer police king queen prince princess emperor empress doctor nurse teacher stranger host system narrator man woman boy girl child father mother brother sister uncle aunt granny grandma grandpa'.split(' '));
+export function isProperName(name) {
+  const words = String(name || '').trim().split(/\s+/).filter(Boolean);
+  if (!words.length || words.length > 4) return false;
+  if (words.some((w) => !/^\p{Lu}/u.test(w))) return false; // "family disgrace" is a description, not a name
+  if (words.length === 1 && NOT_NAMES.has(words[0].toLowerCase())) return false;
+  if (words.length > 1 && /^(unnamed|unknown|the|a|an)$/i.test(words[0])) return false;
+  return true;
+}
 export const emptyMemory = () => ({ characters: [], glossary: [], address_forms: [], episodes: [], story_so_far: '', open_threads: [] });
 const keyOf = (s) => clean(s).toLowerCase();
 
@@ -43,7 +53,7 @@ export function mergeMemory(mem, delta, epNum) {
       else hit[f] = typeof v === 'string' ? clean(v) : v;
     }
   };
-  for (const c of asList(delta.characters)) upsert(m.characters, c, 'name');
+  for (const c of asList(delta.characters)) { const nm = typeof c === 'string' ? c : c?.name; const known = m.characters.some((x) => keyOf(x.name) === keyOf(nm) || (x.aliases || []).some((al) => keyOf(al) === keyOf(nm))); if (isProperName(nm) || known) upsert(m.characters, c, 'name'); }
   for (const g of asList(delta.glossary)) upsert(m.glossary, g, 'term');
   for (const a of asList(delta.address_forms)) {
     if (!a || typeof a !== 'object' || !a.speaker || !a.to) continue;
@@ -99,7 +109,7 @@ You maintain the persistent "series bible" of a serialized TV drama. You get the
  "episode_summary":"<=70 words, what happened in this episode, in order>",
  "story_so_far":"<=180 words rewrite of the whole story up to and including this episode>",
  "open_threads":["unresolved plot points"]}
-Rules: only facts supported by the transcript; characters = people who speak or are named; glossary = titles, places, systems, recurring special terms; do not repeat unchanged facts.`;
+Rules: only facts supported by the transcript; characters = people with a PROPER NAME only (never endearments like Sweetheart/Babe/Mouse, never titles or roles like Steward/Master/Lord/Guard, never descriptions); unnamed people are not characters; glossary = titles, places, systems, recurring special terms; do not repeat unchanged facts.`;
 
 const SYS_TRANSLATE = `[stage:translate]
 You are a senior Turkish subtitle translator for professional TV drama. Translate the corrected English dialogue into natural, fluent Turkish.
@@ -188,7 +198,9 @@ export function checkLine(en, tr, seconds, names = []) {
   if (!T) { blocking.push('missing'); return { all: ['missing'], blocking }; }
   if (E.length >= 25 && (T.length / E.length < 0.4 || T.length / E.length > 2.3)) blocking.push('length-mismatch');
   const digits = (x) => (x.match(/\d[\d.,]*/g) || []).map((m) => m.replace(/[.,]/g, ''));
-  const trDigits = new Set(digits(T)); if (digits(E).some((d) => !trDigits.has(d))) blocking.push('number');
+  const trValues = new Set(digits(T)); // "10 bin" = 10000, "2 milyon" = 2000000
+  for (const m of T.matchAll(/(\d+)\s*(bin|milyon)/gi)) trValues.add(String(Number(m[1]) * (/bin/i.test(m[2]) ? 1e3 : 1e6)));
+  if (digits(E).some((d) => !trValues.has(d))) blocking.push('number');
   const Tl = T.toLowerCase(), El = E.toLowerCase();
   for (const nm of names) { const k = nm.toLowerCase(); if (k.length >= 3 && El.includes(k) && !Tl.includes(k)) { blocking.push('name'); break; } }
   if (/[\u4e00-\u9fff]/.test(T) || (Tl === El && E.split(' ').length > 3)) blocking.push('untranslated');

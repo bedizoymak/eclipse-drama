@@ -6,7 +6,7 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { startFakeStt, startFakeLlm } from './fakes.mjs';
 import { createLlm, llmConfig, parseJson, describeConfig } from '../lib/llm.mjs';
-import { createSubPipeline, mergeMemory, emptyMemory, renderMemory, breakLines, buildVtt, normNoise, stripNotes, checkLine, tidy } from '../lib/subpipeline.mjs';
+import { createSubPipeline, mergeMemory, emptyMemory, renderMemory, breakLines, buildVtt, normNoise, stripNotes, checkLine, tidy, isProperName } from '../lib/subpipeline.mjs';
 
 let stt, fakeLlm, tmp, db, llm, pipe;
 const D = 'd1';
@@ -261,4 +261,13 @@ test('per-job model override: one episode can be evaluated with a different mode
   assert.ok(fakeLlm.calls.length > 0 && fakeLlm.calls.every((c) => c.model === 'experimental-12b'), 'every stage used the override: ' + JSON.stringify(fakeLlm.calls.map((c) => [c.stage, c.model])));
   fakeLlm.calls.length = 0; pipe.enqueue(D, [1], { from: 'translate', model: '' }); await waitDone([1]);
   assert.ok(fakeLlm.calls.every((c) => c.model === 'fake-model' || c.model === 'fake-translator'), 'override cleared => configured models again');
+});
+
+test('memory only keeps proper names (not endearments, titles or descriptions) and QC accepts Turkish numerals', () => {
+  for (const bad of ['Sweetheart', 'Mouse', 'Steward', 'family disgrace', 'Unnamed Police Officer', 'the Lord']) assert.equal(isProperName(bad), false, bad);
+  for (const good of ['Leo', 'Vanja Tessela', 'Lord Leo']) assert.equal(isProperName(good), true, good);
+  const m = mergeMemory(emptyMemory(), { characters: [{ name: 'Sweetheart' }, { name: 'Leo' }, { name: 'family disgrace' }] }, 1);
+  assert.deepEqual(m.characters.map((c) => c.name), ['Leo']);
+  assert.deepEqual(checkLine('I need 10,000 in three months and 2,000,000 later.', 'Üç ayda 10 bin, sonra 2 milyon lazım.', 6).blocking, []);
+  assert.ok(checkLine('I need 10,000 in three months.', 'Üç ayda 20 bin lazım.', 4).blocking.includes('number'));
 });
