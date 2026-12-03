@@ -10,9 +10,9 @@ import 'core/session/session_store.dart';
 
 /// Disk cache budget for downloaded episodes (least-recently-used eviction).
 const int kVideoCacheBytes = int.fromEnvironment(
-  'VIDEO_CACHE_MB',
-  defaultValue: 1024,
-) *
+      'VIDEO_CACHE_MB',
+      defaultValue: 1024,
+    ) *
     1024 *
     1024;
 

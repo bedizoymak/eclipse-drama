@@ -5,7 +5,14 @@ import 'package:flutter/foundation.dart';
 import '../../core/api/api_client.dart';
 import '../../core/api/models.dart';
 
-enum SubmitOutcome { started, skipped, duplicate, needsRights, rejected, failed }
+enum SubmitOutcome {
+  started,
+  skipped,
+  duplicate,
+  needsRights,
+  rejected,
+  failed
+}
 
 /// State machine behind the "Add Drama URL" screen: submits imports and polls
 /// job status while any job is active.
@@ -77,7 +84,9 @@ class ImportController extends ChangeNotifier {
       final before = {for (final j in jobs) j.id: j.status};
       jobs = await client.fetchImports();
       final finishedNow = jobs.any(
-        (j) => !j.isActive && (before[j.id]?.isNotEmpty ?? false) &&
+        (j) =>
+            !j.isActive &&
+            (before[j.id]?.isNotEmpty ?? false) &&
             ImportJob.activeStatuses.contains(before[j.id]),
       );
       if (finishedNow) onJobFinished?.call();

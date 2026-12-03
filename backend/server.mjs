@@ -50,6 +50,7 @@ CREATE TABLE IF NOT EXISTS import_jobs(id TEXT PRIMARY KEY,url TEXT,norm_url TEX
   drama_id TEXT,error TEXT,adapter TEXT,rights_confirmed INTEGER DEFAULT 0,rights_note TEXT,on_duplicate TEXT,episodes TEXT DEFAULT '[]',created TEXT,updated TEXT);
 `);
 
+try { db.exec("ALTER TABLE episodes ADD COLUMN subtitles TEXT DEFAULT '[]'"); } catch { /* already migrated */ }
 const importer = createImporter({ db, mediaDir: MEDIA_DIR, dataDir: DATA_DIR });
 
 // ---- auth (single user): password -> HMAC-signed bearer token; media gets per-file signed URLs
@@ -79,7 +80,8 @@ function dramaJson(d) {
   return { dramaId: d.id, title: d.title, summary: d.summary, posterUrl: signedOrEmpty(d.poster), episodeCount: c.c, readyEpisodeCount: c.r || 0, language: d.language || 'en-US',
     regions: [], tags, categorySelections: { genre: tags.map((t) => String(t).toLowerCase()) }, addedAt: d.added_at, year: d.year, rights: d.rights_level };
 }
-const episodeJson = (e) => ({ episodeId: e.id, episodeNumber: e.num, season: e.season, title: e.title, ready: e.video !== '', durationSec: e.duration_sec, thumbnailUrl: signedOrEmpty(e.thumb) });
+const episodeJson = (e) => ({ episodeId: e.id, episodeNumber: e.num, season: e.season, title: e.title, ready: e.video !== '', durationSec: e.duration_sec, thumbnailUrl: signedOrEmpty(e.thumb),
+  subtitles: json(e.subtitles, []).map((t) => ({ lang: t.lang, label: t.label, url: signMedia(t.file).url })) });
 
 // ---- routes
 const routes = [];
@@ -175,7 +177,7 @@ route('POST', '/uploads/([^/]+)/([^/]+)', async (req, ctx, folder, file) => {
 }, { raw: true });
 
 // ---- HTTP plumbing
-const MIME = { '.mp4': 'video/mp4', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.html': 'text/html; charset=utf-8' };
+const MIME = { '.vtt': 'text/vtt; charset=utf-8', '.mp4': 'video/mp4', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.html': 'text/html; charset=utf-8' };
 const CORS = { 'access-control-allow-origin': '*', 'access-control-allow-headers': 'authorization, content-type, range', 'access-control-allow-methods': 'GET,POST,PUT,PATCH,DELETE,OPTIONS', 'access-control-expose-headers': 'content-range,accept-ranges,content-length' };
 
 function serveFile(req, res, file) {
@@ -205,6 +207,7 @@ const server = http.createServer(async (req, res) => {
       return serveFile(req, res, abs);
     }
     if (url.pathname === '/admin' || url.pathname === '/admin/') return serveFile(req, res, path.join(__dirname, 'admin.html'));
+    if (url.pathname === '/admin/uploader-core.js') { res.writeHead(200, { 'content-type': 'text/javascript; charset=utf-8' }); return res.end(fs.readFileSync(path.join(__dirname, 'uploader-core.js'))); }
 
     const route_ = routes.find((r) => r.method === req.method && r.re.test(url.pathname));
     if (!route_) throw new ApiError(404, 'APP_NOT_FOUND', 'Route not found.');

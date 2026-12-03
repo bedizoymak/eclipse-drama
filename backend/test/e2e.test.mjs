@@ -42,6 +42,10 @@ before(async () => {
   fs.copyFileSync(path.join(fx, 'a.mp4'), path.join(own, 'Episode 10.mp4'));
   fs.copyFileSync(path.join(fx, 'b.mp4'), path.join(own, 'Episode 2.mp4'));
   fs.copyFileSync(path.join(fx, 'legacy.avi'), path.join(own, 'Episode 3.avi'));
+  const sub = path.join(inbox, 'Subbed'); fs.mkdirSync(sub, { recursive: true });
+  fs.copyFileSync(path.join(fx, 'a.mp4'), path.join(sub, 'Bolum 1.mp4')); fs.copyFileSync(path.join(fx, 'b.mp4'), path.join(sub, 'Bolum 10.mp4'));
+  fs.writeFileSync(path.join(sub, 'Bolum 1.vtt'), 'WEBVTT\n\n00:00:00.000 --> 00:00:01.500\nMerhaba\n');
+  fs.writeFileSync(path.join(sub, 'Bolum 10.en.srt'), '1\n00:00:00,000 --> 00:00:01,500\nHello\n');
   fs.mkdirSync(path.join(inbox, 'Broken'), { recursive: true });
   fs.copyFileSync(path.join(fx, 'a.mp4'), path.join(inbox, 'Broken', 'ep1.mp4'));
   fs.copyFileSync(path.join(fx, 'notvideo.mp4'), path.join(inbox, 'Broken', 'ep2.mp4'));
@@ -177,4 +181,16 @@ test('uploads land in the inbox and can be imported', async () => {
   assert.equal((await fetch(`${BASE}/uploads/x/y.mp4`, { method: 'POST', body: buf })).status, 401);
   const r = await api('POST', '/imports', { url: 'folder:Uploaded Show' });
   const job = await waitJob(r.body.job.id); assert.equal(job.status, 'done');
+});
+
+test('subtitles: .vtt/.srt next to a video are converted, matched by name (Bolum 1 != Bolum 10) and served as WebVTT', async () => {
+  const sub = await api('POST', '/imports', { url: 'folder:Subbed' });
+  const job = await waitJob(sub.body.job.id); assert.equal(job.status, 'done', JSON.stringify(job));
+  const d = (await api('GET', `/dramas/${job.dramaId}`)).body.drama;
+  const e1 = d.episodes.find((e) => e.episodeNumber === 1), e10 = d.episodes.find((e) => e.episodeNumber === 10);
+  assert.equal(e1.subtitles.length, 1); assert.equal(e1.subtitles[0].lang, 'tr');
+  assert.equal(e10.subtitles.length, 1); assert.equal(e10.subtitles[0].lang, 'en', 'language taken from file tag');
+  const vtt = await fetch(e1.subtitles[0].url); assert.equal(vtt.status, 200);
+  assert.match(vtt.headers.get('content-type'), /text\/vtt/); assert.match(await vtt.text(), /Merhaba/);
+  const e10vtt = await (await fetch(e10.subtitles[0].url)).text(); assert.match(e10vtt, /Hello/); assert.doesNotMatch(e10vtt, /Merhaba/);
 });

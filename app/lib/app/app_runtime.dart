@@ -66,7 +66,8 @@ class AppRuntime extends ChangeNotifier {
   }
 
   String _fingerprint(List<CatalogDrama> items) => items
-      .map((d) => '${d.dramaId}:${d.episodeCount}:${d.readyEpisodeCount}:${d.title}')
+      .map((d) =>
+          '${d.dramaId}:${d.episodeCount}:${d.readyEpisodeCount}:${d.title}')
       .join('|');
 
   void _startAutoRefresh() {
@@ -80,7 +81,8 @@ class AppRuntime extends ChangeNotifier {
   Future<bool> pollCatalog() async {
     try {
       final next = await client.fetchCatalog();
-      if (_disposed || _fingerprint(next) == _fingerprint(catalog)) return false;
+      if (_disposed || _fingerprint(next) == _fingerprint(catalog))
+        return false;
       catalog = next;
       notifyListeners();
       return true;

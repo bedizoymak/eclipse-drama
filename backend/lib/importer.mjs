@@ -4,7 +4,7 @@ import path from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { pickAdapter, authorize } from './adapters.mjs';
-import { downloadStreamToMp4, makePlayableMp4, probe, thumbnail } from './media.mjs';
+import { downloadStreamToMp4, makePlayableMp4, probe, thumbnail, toVtt } from './media.mjs';
 import { ApiError, isBlockedHost, json, normalizeTitle, normalizeUrl, now, rid, safeFetch, slugify, sleep } from './util.mjs';
 
 const MAX_BYTES = Number(process.env.IMPORT_MAX_MB || 8192) * 1024 * 1024;
@@ -218,10 +218,24 @@ export function createImporter({ db, mediaDir, dataDir, log = console.log }) {
     await makePlayableMp4(src, dest, info);
     const thumbRel = `library/${dramaId}/e${num}.jpg`;
     await thumbnail(dest, path.join(mediaDir, thumbRel), Math.min(1, info.duration / 10)).catch(() => {});
+    // subtitles next to a local file: same base name (+ optional .tr/.en language tag), .vtt/.srt/.ass
+    const subs = [];
+    if (stream.kind === 'file') {
+      const dir = path.dirname(stream.path); const base = path.basename(stream.path).replace(/.[^.]+$/, '');
+      for (const f of fs.readdirSync(dir)) {
+        const m = f.match(/.(vtt|srt|ass)$/i); if (!m || !f.startsWith(base)) continue;
+        const rest = f.slice(base.length, -m[0].length);
+        if (rest !== '' && !/^[._-]/.test(rest)) continue; // 'Bolum 1' must not match 'Bolum 10.vtt'
+        const tag = rest.replace(/^[._-]+/, '').toLowerCase();
+        const lang = tag || 'tr';
+        const rel = `library/${dramaId}/e${num}.${lang}.vtt`;
+        try { await toVtt(path.join(dir, f), path.join(mediaDir, rel)); subs.push({ lang, label: lang.toUpperCase(), file: rel }); } catch (e) { log(`[import ${jobId}] subtitle ${f} skipped: ${e.message}`); }
+      }
+    }
     const id = `${dramaId}_e${ep.number}`;
-    db.prepare(`INSERT INTO episodes(id,drama_id,num,season,title,video,kind,duration_sec,thumb,published,source_ref)
-      VALUES(?,?,?,?,?,?,?,?,?,1,?) ON CONFLICT(id) DO UPDATE SET video=excluded.video,duration_sec=excluded.duration_sec,thumb=excluded.thumb,title=excluded.title`)
-      .run(id, dramaId, ep.number, ep.season || 1, ep.title || `Episode ${ep.number}`, rel, 'mp4', Math.round(info.duration), fs.existsSync(path.join(mediaDir, thumbRel)) ? thumbRel : '', String(ep.ref).slice(0, 500));
+    db.prepare(`INSERT INTO episodes(id,drama_id,num,season,title,video,kind,duration_sec,thumb,published,source_ref,subtitles)
+      VALUES(?,?,?,?,?,?,?,?,?,1,?,?) ON CONFLICT(id) DO UPDATE SET subtitles=excluded.subtitles,video=excluded.video,duration_sec=excluded.duration_sec,thumb=excluded.thumb,title=excluded.title`)
+      .run(id, dramaId, ep.number, ep.season || 1, ep.title || `Episode ${ep.number}`, rel, 'mp4', Math.round(info.duration), fs.existsSync(path.join(mediaDir, thumbRel)) ? thumbRel : '', String(ep.ref).slice(0, 500), JSON.stringify(subs));
     void auth;
   }
 

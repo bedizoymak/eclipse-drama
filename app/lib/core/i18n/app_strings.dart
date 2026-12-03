@@ -52,6 +52,7 @@ class AppStrings {
       );
   String get episodes => _p('Episodes', 'Bölümler');
   String get playbackSpeed => _p('Playback speed', 'Oynatma hızı');
+  String get subtitles => _p('Subtitles', 'Altyazı');
   String get episodeList => _p('Episode List', 'Bölüm Listesi');
   String episode(int n) => _p('Episode $n', '$n. Bölüm');
   String episodesReady(int count) => _p('$count ready', '$count bölüm hazır');
@@ -72,13 +73,14 @@ class AppStrings {
         'Bağlanılamadı. Adresi ve parolayı kontrol et.',
       );
   String get signOut => _p('Sign Out', 'Çıkış Yap');
-  String get sessionExpired =>
-      _p('Session expired. Please sign in again.', 'Oturum doldu. Tekrar giriş yap.');
+  String get sessionExpired => _p('Session expired. Please sign in again.',
+      'Oturum doldu. Tekrar giriş yap.');
   String get connectedTo => _p('Connected to', 'Bağlı sunucu');
 
   // import
   String get addDramaUrl => _p('Add Drama URL', 'Dizi Adresi Ekle');
-  String get pasteUrl => _p('Paste drama page URL', 'Dizi sayfası adresini yapıştır');
+  String get pasteUrl =>
+      _p('Paste drama page URL', 'Dizi sayfası adresini yapıştır');
   String get importStart => _p('Import', 'İçe Aktar');
   String get importJobs => _p('Import jobs', 'İçe aktarma işleri');
   String get noImports => _p('No imports yet', 'Henüz içe aktarma yok');
@@ -86,12 +88,14 @@ class AppStrings {
         'I own this content or hold a license to use it',
         'Bu içeriğin sahibiyim veya kullanım lisansım var',
       );
-  String get rightsNote => _p('License / ownership note', 'Lisans / sahiplik notu');
+  String get rightsNote =>
+      _p('License / ownership note', 'Lisans / sahiplik notu');
   String get rightsRequired => _p(
         'Please confirm you have the rights to this content, then submit again.',
         'Lütfen bu içerik üzerinde hakkın olduğunu onayla, sonra tekrar gönder.',
       );
-  String get duplicateTitle => _p('Already in your library', 'Zaten kitaplığında');
+  String get duplicateTitle =>
+      _p('Already in your library', 'Zaten kitaplığında');
   String get duplicateBody => _p(
         'This drama seems to be imported already. Skip it or merge new episodes?',
         'Bu dizi zaten içe aktarılmış görünüyor. Atla veya yeni bölümleri birleştir?',

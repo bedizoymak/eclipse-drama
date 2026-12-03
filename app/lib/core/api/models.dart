@@ -99,6 +99,7 @@ class DramaEpisode {
     this.ready = true,
     this.durationSec = 0,
     this.thumbnailUrl,
+    this.subtitles = const [],
   });
 
   final String episodeId;
@@ -107,6 +108,7 @@ class DramaEpisode {
   final bool ready;
   final int durationSec;
   final String? thumbnailUrl;
+  final List<EpisodeSubtitle> subtitles;
 
   factory DramaEpisode.fromJson(Map<String, dynamic> json) {
     return DramaEpisode(
@@ -116,8 +118,25 @@ class DramaEpisode {
       ready: json['ready'] != false,
       durationSec: _int(json['durationSec']),
       thumbnailUrl: json['thumbnailUrl'] as String?,
+      subtitles: ((json['subtitles'] as List<dynamic>?) ?? const [])
+          .whereType<Map<String, dynamic>>()
+          .where((t) => t['url'] is String)
+          .map((t) => EpisodeSubtitle(
+                lang: t['lang'] as String? ?? '',
+                label: t['label'] as String? ?? '',
+                url: t['url'] as String,
+              ))
+          .toList(),
     );
   }
+}
+
+class EpisodeSubtitle {
+  const EpisodeSubtitle(
+      {required this.lang, required this.label, required this.url});
+  final String lang;
+  final String label;
+  final String url;
 }
 
 class DramaDetail {

@@ -73,7 +73,8 @@ class _ImportScreenState extends State<ImportScreen> {
             content: Text(c.message ?? strings.duplicateBody),
             actions: [
               TextButton(
-                  onPressed: () => Navigator.pop(ctx), child: Text(strings.cancel)),
+                  onPressed: () => Navigator.pop(ctx),
+                  child: Text(strings.cancel)),
               TextButton(
                   key: const Key('duplicate-skip'),
                   onPressed: () => Navigator.pop(ctx, 'skip'),
@@ -216,11 +217,13 @@ class _JobCard extends StatelessWidget {
               Padding(
                 padding: const EdgeInsets.only(top: 6),
                 child: Text(job.error!,
-                    style: const TextStyle(color: Colors.redAccent, fontSize: 12)),
+                    style:
+                        const TextStyle(color: Colors.redAccent, fontSize: 12)),
               ),
             for (final e in failedEpisodes)
               Text('#${e.number}: ${e.error ?? strings.importStatus('failed')}',
-                  style: const TextStyle(color: Colors.redAccent, fontSize: 12)),
+                  style:
+                      const TextStyle(color: Colors.redAccent, fontSize: 12)),
             const SizedBox(height: 6),
             Row(
               children: [

@@ -4,7 +4,8 @@ import '../theme/eclipse_theme.dart';
 
 /// Network poster with a cinematic gradient fallback (no bundled stock art).
 class Poster extends StatelessWidget {
-  const Poster({required this.url, required this.title, this.radius = 14, super.key});
+  const Poster(
+      {required this.url, required this.title, this.radius = 14, super.key});
 
   final String? url;
   final String title;

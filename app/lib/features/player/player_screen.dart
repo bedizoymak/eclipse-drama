@@ -1,6 +1,8 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:http/http.dart' as http;
 import 'package:video_player/video_player.dart';
 
 import '../../app/app_runtime.dart';
@@ -69,6 +71,7 @@ class _PlayerScreenState extends State<PlayerScreen>
   bool overlayVisible = true;
   Timer? overlayTimer;
   double speed = 1.0;
+  bool subsOn = true;
   static const speeds = [1.0, 1.25, 1.5, 2.0];
   Timer? progressTimer;
   bool initialized = false;
@@ -249,6 +252,7 @@ class _PlayerScreenState extends State<PlayerScreen>
     try {
       await controller.initialize();
       await controller.setLooping(false);
+      await _loadSubtitles(s, controller, runtime);
       final resume = runtime.resumePointFor(widget.dramaId);
       if (!s.resumed &&
           resume != null &&
@@ -263,6 +267,27 @@ class _PlayerScreenState extends State<PlayerScreen>
       s.videoFailed = true;
       s.controller = null;
       await controller.dispose();
+    }
+  }
+
+  Future<void> _loadSubtitles(
+    _EpisodeSession s,
+    VideoPlayerController controller,
+    AppRuntime runtime,
+  ) async {
+    if (s.episode.subtitles.isEmpty) return;
+    try {
+      final res = await http
+          .get(Uri.parse(runtime.url(s.episode.subtitles.first.url)))
+          .timeout(const Duration(seconds: 15));
+      if (res.statusCode == 200) {
+        await controller.setClosedCaptionFile(
+          Future.value(WebVTTCaptionFile(
+              utf8.decode(res.bodyBytes, allowMalformed: true))),
+        );
+      }
+    } catch (_) {
+      // Subtitles are optional; playback continues without them.
     }
   }
 
@@ -367,6 +392,7 @@ class _PlayerScreenState extends State<PlayerScreen>
                   session: session,
                   strings: strings,
                   enableNativeVideo: widget.enableNativeVideo,
+                  subsOn: subsOn,
                   onTap: _showOverlay,
                   onRetry: () {
                     session.error = null;
@@ -402,18 +428,32 @@ class _PlayerScreenState extends State<PlayerScreen>
                         ),
                         icon: Icon(
                           isFavorite ? Icons.favorite : Icons.favorite_border,
-                          color: isFavorite
-                              ? EclipseColors.primary
-                              : Colors.white,
+                          color:
+                              isFavorite ? EclipseColors.primary : Colors.white,
                         ),
                         label: strings.favorites,
                       ),
                       const SizedBox(height: 16),
+                      if (feed[index].subtitles.isNotEmpty) ...[
+                        _ActionButton(
+                          tooltip: strings.subtitles,
+                          onPressed: () => setState(() => subsOn = !subsOn),
+                          icon: Icon(
+                            subsOn
+                                ? Icons.closed_caption
+                                : Icons.closed_caption_off,
+                            color: Colors.white,
+                          ),
+                          label: strings.subtitles,
+                        ),
+                        const SizedBox(height: 16),
+                      ],
                       _ActionButton(
                         tooltip: strings.playbackSpeed,
                         onPressed: _cycleSpeed,
                         icon: const Icon(Icons.speed_rounded),
-                        label: '${speed == speed.roundToDouble() ? speed.toInt() : speed}x',
+                        label:
+                            '${speed == speed.roundToDouble() ? speed.toInt() : speed}x',
                       ),
                       const SizedBox(height: 16),
                       _ActionButton(
@@ -431,23 +471,24 @@ class _PlayerScreenState extends State<PlayerScreen>
                   bottom: 28,
                   child: IgnorePointer(
                     child: AnimatedSlide(
-                      offset: overlayVisible ? Offset.zero : const Offset(0, 1.5),
+                      offset:
+                          overlayVisible ? Offset.zero : const Offset(0, 1.5),
                       duration: const Duration(milliseconds: 350),
                       curve: Curves.easeInOut,
                       child: AnimatedOpacity(
                         opacity: overlayVisible ? 1 : 0,
                         duration: const Duration(milliseconds: 350),
                         child: Text(
-                      title,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontSize: 17,
-                        fontWeight: FontWeight.w800,
-                        shadows: [Shadow(blurRadius: 6)],
-                      ),
-                    ),
+                          title,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 17,
+                            fontWeight: FontWeight.w800,
+                            shadows: [Shadow(blurRadius: 6)],
+                          ),
+                        ),
                       ),
                     ),
                   ),
@@ -468,9 +509,11 @@ class _EpisodePage extends StatelessWidget {
     required this.enableNativeVideo,
     required this.onRetry,
     required this.onTap,
+    this.subsOn = true,
     super.key,
   });
 
+  final bool subsOn;
   final _EpisodeSession session;
   final AppStrings strings;
   final bool enableNativeVideo;
@@ -499,7 +542,9 @@ class _EpisodePage extends StatelessWidget {
                 },
                 // Vertical videos fill the screen; landscape ones are shown whole.
                 child: FittedBox(
-                  fit: controller.value.size.width / controller.value.size.height < 0.75
+                  fit: controller.value.size.width /
+                              controller.value.size.height <
+                          0.75
                       ? BoxFit.cover
                       : BoxFit.contain,
                   clipBehavior: Clip.hardEdge,
@@ -521,6 +566,37 @@ class _EpisodePage extends StatelessWidget {
                       child: Icon(Icons.play_arrow_rounded,
                           size: 84, color: Colors.white70),
                     ),
+                  ),
+                ),
+              ),
+            if (ready && subsOn && session.episode.subtitles.isNotEmpty)
+              Positioned(
+                left: 12,
+                right: 12,
+                bottom: 64,
+                child: IgnorePointer(
+                  child: ValueListenableBuilder<VideoPlayerValue>(
+                    valueListenable: controller,
+                    builder: (context, value, _) => value.caption.text.isEmpty
+                        ? const SizedBox.shrink()
+                        : Center(
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 10, vertical: 4),
+                              decoration: BoxDecoration(
+                                color: Colors.black54,
+                                borderRadius: BorderRadius.circular(6),
+                              ),
+                              child: Text(
+                                value.caption.text,
+                                textAlign: TextAlign.center,
+                                style: const TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 17,
+                                    height: 1.25),
+                              ),
+                            ),
+                          ),
                   ),
                 ),
               ),
@@ -636,7 +712,9 @@ class _ActionButton extends StatelessWidget {
         const SizedBox(height: 4),
         Text(label,
             style: const TextStyle(
-                color: Colors.white, fontSize: 11, fontWeight: FontWeight.w800)),
+                color: Colors.white,
+                fontSize: 11,
+                fontWeight: FontWeight.w800)),
       ],
     );
   }

@@ -25,13 +25,17 @@ table{width:100%;border-collapse:collapse}td{padding:4px 6px;border-bottom:1px s
  <small>Only authorized sources are imported: your own folders/NAS, open-license sources (Internet Archive, Wikimedia, Blender) and pages/URLs you confirm you own. DRM, tokenized URLs, login/anti-bot walls and commercial-app rips are refused.</small>
 </div>
 
-<div class="card"><h3>Upload files</h3>
- <div class="row"><input id="folder" placeholder="Series folder name"><input id="files" type="file" multiple accept="video/*,image/*"><button onclick="upload()">Upload</button><button class="sec" onclick="importFolder()">Import this folder</button></div>
+<div class="card"><h3>Klasör / dosya yükle (otomatik içe aktar)</h3>
+ <div id="drop" style="border:2px dashed #555;border-radius:12px;padding:26px;text-align:center">Bir <b>klasörü</b> buraya sürükle<br><small>bölüm videoları + .vtt/.srt altyazılar + cover.jpg</small>
+  <div class="row" style="justify-content:center"><button class="sec" onclick="document.getElementById('pickDir').click()">Klasör seç</button><button class="sec" onclick="document.getElementById('pickFiles').click()">Dosya seç</button></div>
+  <input id="pickDir" type="file" webkitdirectory directory multiple hidden><input id="pickFiles" type="file" multiple hidden></div>
+ <div class="row"><input id="series" placeholder="Dizi adı (boşsa klasör adı)" style="flex:1"><button id="goBtn" onclick="startUpload()" disabled>Yükle ve içe aktar</button></div>
  <div id="upl" class="muted"></div></div>
 
 <div class="card"><h3>Imports</h3><div id="jobs" class="muted">—</div></div>
 <div class="card"><h3>Library</h3><div id="dramas" class="muted">—</div></div>
 </main>
+<script src="/admin/uploader-core.js"></script>
 <script>
 let T=localStorage.eclipseToken||'';const $=id=>document.getElementById(id);
 const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
@@ -48,10 +52,9 @@ async function addUrl(dupAction){
   if(c==='NEEDS_RIGHTS_CONFIRMATION'){$('rights').style.display='flex';msg(e.error.message+'\nTick the box and press Add again.')}
   else if(c==='DUPLICATE'&&e.error.existingDramaId){$('dup').style.display='flex';$('dupText').textContent=e.error.message}
   else msg((c?c+': ':'')+(e.error?.message||'Error'))}}
-async function upload(){const folder=$('folder').value.trim(),fs=[...$('files').files];if(!folder||!fs.length)return msg('Folder name and files required.');
- for(const f of fs){$('upl').textContent='Uploading '+f.name+'…';try{await api('POST',`/uploads/${encodeURIComponent(folder)}/${encodeURIComponent(f.name)}`,f,true)}catch(e){return msg('Upload failed: '+(e.error?.message||''))}}
- $('upl').textContent='Uploaded '+fs.length+' file(s) to inbox folder “'+folder+'”.'}
-function importFolder(){$('url').value='folder:'+$('folder').value.trim();addUrl()}
+const setInfo=t=>$('upl').textContent=t;
+const uploadOne=(series,name,file)=>api('POST','/uploads/'+encodeURIComponent(series)+'/'+encodeURIComponent(name),file,true);
+async function importSeries(series){try{await api('POST','/imports',{url:'folder:'+series,onDuplicate:'merge'});refresh();return 'İçe aktarma kuyruğa alındı: '+series+' (aşağıdaki Imports listesinden izle)'}catch(e){return (e.error?.code||'')+' '+(e.error?.message||'hata')}}
 const pct=j=>j.progress.total?Math.round(100*j.progress.done/j.progress.total):0;
 async function refresh(){if(!T)return;try{
  const {items:jobs}=await api('GET','/imports');
@@ -68,5 +71,5 @@ async function retry(id){await api('POST','/imports/'+id+'/retry');refresh()}
 async function rmJob(id){try{await api('DELETE','/imports/'+id)}catch(e){msg(e.error?.message)}refresh()}
 async function ren(id,t){const n=prompt('Title',t);if(n){await api('PATCH','/dramas/'+id,{title:n});refresh()}}
 async function delD(id){if(confirm('Delete this drama and its files?')){await api('DELETE','/dramas/'+id);refresh()}}
-refresh();setInterval(refresh,2500);
+wireUploader();refresh();setInterval(refresh,2500);
 </script></body></html>

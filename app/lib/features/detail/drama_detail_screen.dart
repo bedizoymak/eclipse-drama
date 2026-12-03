@@ -27,7 +27,8 @@ class _DramaDetailScreenState extends State<DramaDetailScreen> {
 
   Future<void> _load() async {
     try {
-      final d = await AppRuntimeScope.of(context).fetchDrama(widget.drama.dramaId);
+      final d =
+          await AppRuntimeScope.of(context).fetchDrama(widget.drama.dramaId);
       if (mounted) setState(() => detail = d);
     } catch (e) {
       if (mounted) setState(() => error = e);
@@ -78,7 +79,8 @@ class _DramaDetailScreenState extends State<DramaDetailScreen> {
               children: [
                 SizedBox(
                   width: 170,
-                  child: Poster(url: runtime.url(drama.posterUrl), title: drama.title),
+                  child: Poster(
+                      url: runtime.url(drama.posterUrl), title: drama.title),
                 ),
                 const SizedBox(width: 14),
                 Expanded(
@@ -98,7 +100,8 @@ class _DramaDetailScreenState extends State<DramaDetailScreen> {
                         children: [
                           for (final t in drama.tags)
                             Chip(
-                              label: Text(t, style: const TextStyle(fontSize: 11)),
+                              label:
+                                  Text(t, style: const TextStyle(fontSize: 11)),
                               visualDensity: VisualDensity.compact,
                             ),
                         ],
@@ -138,7 +141,8 @@ class _DramaDetailScreenState extends State<DramaDetailScreen> {
           ],
           const SizedBox(height: 18),
           Text(strings.episodes,
-              style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w900)),
+              style:
+                  const TextStyle(fontSize: 17, fontWeight: FontWeight.w900)),
           const SizedBox(height: 10),
           if (error != null)
             Text('${strings.serverUnavailable}: $error',

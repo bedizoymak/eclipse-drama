@@ -42,7 +42,8 @@ class _HomeShellState extends State<HomeShell> {
               icon: const Icon(Icons.video_library_outlined),
               label: strings.library),
           NavigationDestination(
-              icon: const Icon(Icons.settings_outlined), label: strings.settings),
+              icon: const Icon(Icons.settings_outlined),
+              label: strings.settings),
         ],
       ),
     );

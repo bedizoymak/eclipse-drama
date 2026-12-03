@@ -103,7 +103,8 @@ class EclipseApiClient {
   Future<List<CatalogDrama>> fetchCatalog({String query = ''}) async {
     final q = query.trim();
     final json = await _send(
-      _get(q.isEmpty ? '/catalog' : '/catalog?q=${Uri.encodeQueryComponent(q)}'),
+      _get(
+          q.isEmpty ? '/catalog' : '/catalog?q=${Uri.encodeQueryComponent(q)}'),
     );
     return (json['items'] as List<dynamic>)
         .map((e) => CatalogDrama.fromJson(e as Map<String, dynamic>))

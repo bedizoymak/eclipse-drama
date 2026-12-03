@@ -137,7 +137,8 @@ class HomeScreen extends StatelessWidget {
             ),
           ),
           if (runtime.loading)
-            const SliverToBoxAdapter(child: LinearProgressIndicator(minHeight: 2)),
+            const SliverToBoxAdapter(
+                child: LinearProgressIndicator(minHeight: 2)),
           if (runtime.error != null)
             SliverToBoxAdapter(
               child: Padding(
@@ -199,8 +200,8 @@ class _Rail extends StatelessWidget {
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16),
             child: Text(title,
-                style: const TextStyle(
-                    fontSize: 18, fontWeight: FontWeight.w900)),
+                style:
+                    const TextStyle(fontSize: 18, fontWeight: FontWeight.w900)),
           ),
           const SizedBox(height: 10),
           SizedBox(

@@ -61,3 +61,9 @@ export async function thumbnail(src, dest, atSec = 1) {
   await run(FFMPEG, ['-y', '-loglevel', 'error', ...seek, '-i', src, '-frames:v', '1', '-vf', 'scale=480:-2', '-q:v', '4', dest], { timeoutMs: 60000 });
   if (!fs.existsSync(dest) || fs.statSync(dest).size === 0) throw new Error('thumbnail produced no output');
 }
+
+/** Converts any subtitle file (srt/vtt/ass) to WebVTT. */
+export async function toVtt(src, dest) {
+  fs.mkdirSync(path.dirname(dest), { recursive: true });
+  await run(FFMPEG, ['-y', '-loglevel', 'error', '-i', src, '-f', 'webvtt', dest], { timeoutMs: 60000 });
+}

@@ -37,7 +37,8 @@ class VideoCache {
   }
 
   /// Downloads [url] into the cache (no-op when already cached).
-  Future<File?> prefetch(String key, Uri url, {Set<String> protect = const {}}) {
+  Future<File?> prefetch(String key, Uri url,
+      {Set<String> protect = const {}}) {
     return _inflight[key] ??= _download(key, url, protect).whenComplete(() {
       _inflight.remove(key);
     });
