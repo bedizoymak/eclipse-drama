@@ -159,6 +159,16 @@ export function createImporter({ db, mediaDir, dataDir, log = console.log }) {
       save(id, { status: 'importing' });
       for (let i = 0; i < state.length; i++) {
         const ep = state[i];
+        // re-import of an existing local episode: pick up newly added subtitle files
+        if (ep.status === 'done' || db.prepare("SELECT 1 FROM episodes WHERE drama_id=? AND num=? AND video!=''").get(dramaId, ep.number)) {
+          try {
+            const st = await adapter.resolveStream(ctx, eps[i]);
+            if (st.kind === 'file') {
+              const subs = await scanSubs(st.path, dramaId, String(ep.number).padStart(3, '0'), id);
+              if (subs.length) db.prepare('UPDATE episodes SET subtitles=? WHERE drama_id=? AND num=?').run(JSON.stringify(subs), dramaId, ep.number);
+            }
+          } catch (e) { log(`[import ${id}] subtitle refresh ep ${ep.number}: ${e.message}`); }
+        }
         if (ep.status === 'done') continue;
         if (db.prepare('SELECT 1 FROM episodes WHERE drama_id=? AND num=? AND video!=\'\'').get(dramaId, ep.number)) { ep.status = 'done'; save(id, { episodes: state, done: state.filter((e) => e.status === 'done').length }); continue; }
         ep.status = 'importing'; save(id, { episodes: state });
@@ -196,6 +206,21 @@ export function createImporter({ db, mediaDir, dataDir, log = console.log }) {
     db.prepare('UPDATE dramas SET poster=? WHERE id=?').run(`library/${dramaId}/poster.jpg`, dramaId);
   }
 
+  // subtitles next to a local file: same base name (+ optional .tr/.en language tag), .vtt/.srt/.ass
+  async function scanSubs(srcPath, dramaId, num, jobId) {
+    const subs = [];
+    const dir = path.dirname(srcPath); const base = path.basename(srcPath).replace(/\.[^.]+$/, '');
+    for (const f of fs.readdirSync(dir)) {
+      const m = f.match(/\.(vtt|srt|ass)$/i); if (!m || !f.startsWith(base)) continue;
+      const rest = f.slice(base.length, -m[0].length);
+      if (rest !== '' && !/^[._-]/.test(rest)) continue; // 'Bolum 1' must not match 'Bolum 10.vtt'
+      const lang = rest.replace(/^[._-]+/, '').toLowerCase() || 'tr';
+      const rel = `library/${dramaId}/e${num}.${lang}.vtt`;
+      try { await toVtt(path.join(dir, f), path.join(mediaDir, rel)); subs.push({ lang, label: lang.toUpperCase(), file: rel }); } catch (e) { log(`[import ${jobId}] subtitle ${f} skipped: ${e.message}`); }
+    }
+    return subs;
+  }
+
   async function importEpisode({ adapter, ctx, dramaId, ep, jobId, auth }) {
     const stream = await adapter.resolveStream(ctx, ep);
     const tmp = path.join(tmpRoot, jobId); fs.mkdirSync(tmp, { recursive: true });
@@ -218,20 +243,7 @@ export function createImporter({ db, mediaDir, dataDir, log = console.log }) {
     await makePlayableMp4(src, dest, info);
     const thumbRel = `library/${dramaId}/e${num}.jpg`;
     await thumbnail(dest, path.join(mediaDir, thumbRel), Math.min(1, info.duration / 10)).catch(() => {});
-    // subtitles next to a local file: same base name (+ optional .tr/.en language tag), .vtt/.srt/.ass
-    const subs = [];
-    if (stream.kind === 'file') {
-      const dir = path.dirname(stream.path); const base = path.basename(stream.path).replace(/.[^.]+$/, '');
-      for (const f of fs.readdirSync(dir)) {
-        const m = f.match(/.(vtt|srt|ass)$/i); if (!m || !f.startsWith(base)) continue;
-        const rest = f.slice(base.length, -m[0].length);
-        if (rest !== '' && !/^[._-]/.test(rest)) continue; // 'Bolum 1' must not match 'Bolum 10.vtt'
-        const tag = rest.replace(/^[._-]+/, '').toLowerCase();
-        const lang = tag || 'tr';
-        const rel = `library/${dramaId}/e${num}.${lang}.vtt`;
-        try { await toVtt(path.join(dir, f), path.join(mediaDir, rel)); subs.push({ lang, label: lang.toUpperCase(), file: rel }); } catch (e) { log(`[import ${jobId}] subtitle ${f} skipped: ${e.message}`); }
-      }
-    }
+    const subs = stream.kind === 'file' ? await scanSubs(stream.path, dramaId, num, jobId) : [];
     const id = `${dramaId}_e${ep.number}`;
     db.prepare(`INSERT INTO episodes(id,drama_id,num,season,title,video,kind,duration_sec,thumb,published,source_ref,subtitles)
       VALUES(?,?,?,?,?,?,?,?,?,1,?,?) ON CONFLICT(id) DO UPDATE SET subtitles=excluded.subtitles,video=excluded.video,duration_sec=excluded.duration_sec,thumb=excluded.thumb,title=excluded.title`)

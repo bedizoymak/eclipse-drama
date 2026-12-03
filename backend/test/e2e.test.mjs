@@ -208,3 +208,14 @@ test('cover upload replaces the poster (new signed URL), rejects non-images', as
   assert.equal(bad.status, 400);
   assert.equal((await fetch(`${BASE}/dramas/${c.dramaId}/cover`, { method: 'POST', body: png })).status, 401);
 });
+
+test('re-import adds subtitles to episodes that were imported earlier without them', async () => {
+  const dir = path.join(path.join(tmp, 'inbox'), 'Late'); fs.mkdirSync(dir, { recursive: true });
+  fs.copyFileSync(path.join(tmp, 'fixtures', 'a.mp4'), path.join(dir, 'Bolum 1.mp4'));
+  const first = await waitJob((await api('POST', '/imports', { url: 'folder:Late' })).body.job.id); assert.equal(first.status, 'done');
+  assert.equal((await api('GET', `/dramas/${first.dramaId}`)).body.drama.episodes[0].subtitles.length, 0);
+  fs.writeFileSync(path.join(dir, 'Bolum 1.vtt'), 'WEBVTT\n\n00:00:00.000 --> 00:00:01.500\nGec geldi\n');
+  const again = await waitJob((await api('POST', '/imports', { url: 'folder:Late', onDuplicate: 'merge' })).body.job.id); assert.equal(again.status, 'done');
+  const ep = (await api('GET', `/dramas/${first.dramaId}`)).body.drama.episodes[0];
+  assert.equal(ep.subtitles.length, 1); assert.match(await (await fetch(ep.subtitles[0].url)).text(), /Gec geldi/);
+});

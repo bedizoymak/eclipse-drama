@@ -71,6 +71,11 @@ class _PlayerScreenState extends State<PlayerScreen>
   bool overlayVisible = true;
   Timer? overlayTimer;
   double speed = 1.0;
+  // Press-and-hold on the right half: 1.25x -> 1.5x -> 1.75x -> 2x, release restores.
+  static const boostSteps = [1.25, 1.5, 1.75, 2.0];
+  Timer? boostTimer;
+  double? boostBase;
+  double? boostSpeed;
   bool subsOn = true;
   static const speeds = [1.0, 1.25, 1.5, 2.0];
   Timer? progressTimer;
@@ -119,6 +124,7 @@ class _PlayerScreenState extends State<PlayerScreen>
     WidgetsBinding.instance.removeObserver(this);
     progressTimer?.cancel();
     overlayTimer?.cancel();
+    boostTimer?.cancel();
     _saveProgress();
     for (final s in sessions.values) {
       s.dispose();
@@ -171,7 +177,7 @@ class _PlayerScreenState extends State<PlayerScreen>
       if (c == null || !c.value.isInitialized) continue;
       final active = entry.key == feed[index].episodeId;
       if (active && !c.value.isPlaying && !entry.value.ended) {
-        c.setPlaybackSpeed(speed);
+        c.setPlaybackSpeed(boostSpeed ?? speed);
         c.play();
       } else if (!active && c.value.isPlaying) {
         c.pause();
@@ -360,6 +366,33 @@ class _PlayerScreenState extends State<PlayerScreen>
     });
   }
 
+  void _applySpeed(double v) {
+    sessions[feed[index].episodeId]?.controller?.setPlaybackSpeed(v);
+  }
+
+  void _boostStart() {
+    boostTimer?.cancel();
+    boostBase = speed;
+    var step = 0;
+    setState(() => boostSpeed = boostSteps[0]);
+    _applySpeed(boostSteps[0]);
+    boostTimer = Timer.periodic(const Duration(milliseconds: 900), (t) {
+      if (step >= boostSteps.length - 1) return t.cancel();
+      step++;
+      if (!mounted) return;
+      setState(() => boostSpeed = boostSteps[step]);
+      _applySpeed(boostSteps[step]);
+    });
+  }
+
+  void _boostEnd() {
+    boostTimer?.cancel();
+    if (boostSpeed == null) return;
+    final base = boostBase ?? speed;
+    if (mounted) setState(() => boostSpeed = null);
+    _applySpeed(base);
+  }
+
   void _cycleSpeed() {
     final next = speeds[(speeds.indexOf(speed) + 1) % speeds.length];
     setState(() => speed = next);
@@ -377,31 +410,62 @@ class _PlayerScreenState extends State<PlayerScreen>
       body: Stack(
         children: [
           Positioned.fill(
-            child: PageView.builder(
-              controller: pageController,
-              scrollDirection: Axis.vertical,
-              itemCount: feed.length,
-              onPageChanged: (i) {
-                _saveProgress();
-                _activate(i);
+            child: GestureDetector(
+              behavior: HitTestBehavior.translucent,
+              onLongPressStart: (d) {
+                if (d.localPosition.dx >
+                    MediaQuery.of(context).size.width / 2) {
+                  _boostStart();
+                }
               },
-              itemBuilder: (context, i) {
-                final session = _sessionFor(i);
-                return _EpisodePage(
-                  key: ValueKey(session.episode.episodeId),
-                  session: session,
-                  strings: strings,
-                  enableNativeVideo: widget.enableNativeVideo,
-                  subsOn: subsOn,
-                  onTap: _showOverlay,
-                  onRetry: () {
-                    session.error = null;
-                    _prepare(session);
-                  },
-                );
-              },
+              onLongPressEnd: (_) => _boostEnd(),
+              onLongPressCancel: _boostEnd,
+              child: PageView.builder(
+                controller: pageController,
+                scrollDirection: Axis.vertical,
+                itemCount: feed.length,
+                onPageChanged: (i) {
+                  _saveProgress();
+                  _activate(i);
+                },
+                itemBuilder: (context, i) {
+                  final session = _sessionFor(i);
+                  return _EpisodePage(
+                    key: ValueKey(session.episode.episodeId),
+                    session: session,
+                    strings: strings,
+                    enableNativeVideo: widget.enableNativeVideo,
+                    subsOn: subsOn,
+                    onTap: _showOverlay,
+                    onRetry: () {
+                      session.error = null;
+                      _prepare(session);
+                    },
+                  );
+                },
+              ),
             ),
           ),
+          if (boostSpeed != null)
+            Positioned(
+                top: 0,
+                left: 0,
+                right: 0,
+                child: SafeArea(
+                    child: Center(
+                        child: IgnorePointer(
+                            child: Container(
+                  margin: const EdgeInsets.only(top: 12),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+                  decoration: BoxDecoration(
+                      color: Colors.black54,
+                      borderRadius: BorderRadius.circular(18)),
+                  child: Text(
+                      '>> ${boostSpeed!.toStringAsFixed(boostSpeed! * 4 == (boostSpeed! * 4).roundToDouble() && boostSpeed! % 0.5 == 0 ? 1 : 2)}x',
+                      style: const TextStyle(
+                          color: Colors.white, fontWeight: FontWeight.w800)),
+                ))))),
           SafeArea(
             child: Stack(
               children: [
