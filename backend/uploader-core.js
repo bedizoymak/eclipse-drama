@@ -33,6 +33,8 @@ async function startUpload() {
   if (!name) return alert('Dizi adı gerekli');
   $('goBtn').disabled = true;
   let i = 0;
+  const cv = $('coverPick') && $('coverPick').files[0];
+  if (cv) queue = queue.filter((x) => !/^(cover|poster|folder)[.](jpe?g|png|webp)$/i.test(x.file.name)).concat([{ file: cv, rel: 'cover.' + (cv.name.split('.').pop() || 'jpg').toLowerCase() }]);
   for (const q of queue) {
     i++; setInfo(`Yükleniyor ${i}/${queue.length}: ${q.file.name}`);
     try { await uploadOne(name, q.rel.split('/').pop(), q.file); } catch (e) { $('goBtn').disabled = false; return setInfo('Yükleme hatası: ' + (e.message || e)); }

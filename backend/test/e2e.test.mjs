@@ -194,3 +194,17 @@ test('subtitles: .vtt/.srt next to a video are converted, matched by name (Bolum
   assert.match(vtt.headers.get('content-type'), /text\/vtt/); assert.match(await vtt.text(), /Merhaba/);
   const e10vtt = await (await fetch(e10.subtitles[0].url)).text(); assert.match(e10vtt, /Hello/); assert.doesNotMatch(e10vtt, /Merhaba/);
 });
+
+test('cover upload replaces the poster (new signed URL), rejects non-images', async () => {
+  const c = (await api('GET', '/catalog')).body.items.find((x) => x.title === 'Uploaded Show' || x.title === 'Uploaded show') || (await api('GET', '/catalog')).body.items[0];
+  const before = c.posterUrl;
+  execFileSync(FFMPEG, ['-y', '-loglevel', 'error', '-f', 'lavfi', '-i', 'color=c=red:s=200x300', '-frames:v', '1', path.join(tmp, 'fixtures', 'cover.jpg')]);
+  const png = fs.readFileSync(path.join(tmp, 'fixtures', 'cover.jpg'));
+  const ok = await fetch(`${BASE}/dramas/${c.dramaId}/cover`, { method: 'POST', headers: { authorization: `Bearer ${token}` }, body: png });
+  assert.equal(ok.status, 200);
+  const after = (await api('GET', '/catalog')).body.items.find((x) => x.dramaId === c.dramaId).posterUrl;
+  assert.notEqual(after, before); assert.equal((await fetch(after)).status, 200);
+  const bad = await fetch(`${BASE}/dramas/${c.dramaId}/cover`, { method: 'POST', headers: { authorization: `Bearer ${token}` }, body: Buffer.from('not an image') });
+  assert.equal(bad.status, 400);
+  assert.equal((await fetch(`${BASE}/dramas/${c.dramaId}/cover`, { method: 'POST', body: png })).status, 401);
+});

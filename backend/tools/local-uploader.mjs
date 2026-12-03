@@ -24,6 +24,7 @@ button{background:#e50914;border:0;font-weight:700;cursor:pointer}button.s{backg
 <div id=drop>Bir <b>klasörü</b> sürükle-bırak<br><small>bölüm videoları + .vtt/.srt altyazılar + cover.jpg</small>
 <p><button class=s onclick="pickDir.click()">Klasör seç</button> <button class=s onclick="pickFiles.click()">Dosya seç</button></p>
 <input id=pickDir type=file webkitdirectory directory multiple hidden><input id=pickFiles type=file multiple hidden></div>
+<p>Kapak resmi (isteğe bağlı): <input type=file id=coverPick accept="image/*"></p>
 <input id=series placeholder="Dizi adı (boşsa klasör adı)" style="width:65%"> <button id=goBtn onclick=startUpload() disabled>Yükle ve içe aktar</button><div id=info></div>
 <script>
 const $=id=>document.getElementById(id),setInfo=t=>$('info').textContent=t;

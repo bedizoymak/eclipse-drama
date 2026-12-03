@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { ApiError, json, normalizeUrl, now, rid, sha } from './lib/util.mjs';
 import { createImporter } from './lib/importer.mjs';
 import { ADAPTERS } from './lib/adapters.mjs';
-import { toolsAvailable } from './lib/media.mjs';
+import { toolsAvailable, thumbnail } from './lib/media.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DATA_DIR = path.resolve(process.env.DATA_DIR || path.join(__dirname, 'data'));
@@ -126,6 +126,15 @@ route('PATCH', '/dramas/([^/]+)', (req, ctx, id) => {
   db.prepare('UPDATE dramas SET title=?,summary=?,tags=?,language=?,published=? WHERE id=?').run(b.title ?? d.title, b.summary ?? d.summary, b.tags ? JSON.stringify(b.tags) : d.tags, b.language ?? d.language, b.published === undefined ? d.published : (b.published ? 1 : 0), id);
   return ok({});
 });
+route('POST', '/dramas/([^/]+)/cover', async (req, ctx, id) => {
+  if (!/^[a-z0-9-]+$/i.test(id) || !db.prepare('SELECT 1 FROM dramas WHERE id=?').get(id)) throw new ApiError(404, 'APP_NOT_FOUND', 'Not found.');
+  const tmp = path.join(MEDIA_DIR, 'src', `cover-${id}-${Date.now()}`); fs.mkdirSync(path.dirname(tmp), { recursive: true });
+  await new Promise((resolve, reject) => { const w = fs.createWriteStream(tmp); req.pipe(w); w.on('finish', resolve); w.on('error', reject); req.on('error', reject); });
+  const rel = `library/${id}/poster-${Date.now()}.jpg`;
+  try { await thumbnail(tmp, path.join(MEDIA_DIR, rel), 0); } catch { throw new ApiError(400, 'APP_INVALID_REQUEST', 'Not a valid image.'); } finally { fs.rmSync(tmp, { force: true }); }
+  db.prepare('UPDATE dramas SET poster=? WHERE id=?').run(rel, id);
+  return ok({});
+}, { raw: true });
 route('DELETE', '/dramas/([^/]+)', (req, ctx, id) => {
   db.prepare('DELETE FROM episodes WHERE drama_id=?').run(id); db.prepare('DELETE FROM dramas WHERE id=?').run(id);
   db.prepare('DELETE FROM favorites WHERE drama_id=?').run(id); db.prepare('DELETE FROM history WHERE drama_id=?').run(id);
