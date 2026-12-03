@@ -223,10 +223,21 @@ class _PlayerScreenState extends State<PlayerScreen>
       s.videoFailed = true;
       return;
     }
-    final controller = VideoPlayerController.networkUrl(
-      uri,
-      formatHint: auth.kind == 'hls' ? VideoFormat.hls : null,
-    );
+    final cache = runtime.videoCache;
+    final cacheKey = '${widget.dramaId}_${s.episode.episodeId}';
+    final cached = (cache == null || auth.kind == 'hls')
+        ? null
+        : await cache.lookup(cacheKey);
+    final controller = cached != null
+        ? VideoPlayerController.file(cached)
+        : VideoPlayerController.networkUrl(
+            uri,
+            formatHint: auth.kind == 'hls' ? VideoFormat.hls : null,
+          );
+    if (cached == null && cache != null && auth.kind != 'hls') {
+      // Fill the bounded disk cache in the background; next play is local.
+      unawaited(cache.prefetch(cacheKey, uri));
+    }
     s.controller = controller;
     try {
       await controller.initialize();

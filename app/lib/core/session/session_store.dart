@@ -1,10 +1,10 @@
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 /// Persists the server URL, bearer token and chosen language.
 ///
-/// NOTE: shared_preferences is plain storage (localStorage on web). For a
-/// private single-user app this is acceptable; swap for flutter_secure_storage
-/// on iOS/Android if the device is shared.
+/// The token and server URL live in the platform secure store (iOS Keychain);
+/// only the non-sensitive language preference uses shared_preferences.
 abstract class SessionStore {
   Future<SessionData> load();
   Future<void> save({String? serverUrl, String? token, String? locale});
@@ -22,7 +22,16 @@ class SessionData {
       (serverUrl?.isNotEmpty ?? false) && (token?.isNotEmpty ?? false);
 }
 
-class PrefsSessionStore implements SessionStore {
+class SecureSessionStore implements SessionStore {
+  SecureSessionStore([FlutterSecureStorage? storage])
+      : _s = storage ??
+            const FlutterSecureStorage(
+              iOptions: IOSOptions(
+                accessibility: KeychainAccessibility.first_unlock_this_device,
+              ),
+            );
+
+  final FlutterSecureStorage _s;
   static const _server = 'eclipse.serverUrl';
   static const _token = 'eclipse.token';
   static const _locale = 'eclipse.locale';
@@ -30,26 +39,27 @@ class PrefsSessionStore implements SessionStore {
   @override
   Future<SessionData> load() async {
     final p = await SharedPreferences.getInstance();
+    // One-time migration: a token left in plain prefs by earlier builds is wiped.
+    await p.remove(_token);
     return SessionData(
-      serverUrl: p.getString(_server),
-      token: p.getString(_token),
+      serverUrl: await _s.read(key: _server),
+      token: await _s.read(key: _token),
       locale: p.getString(_locale),
     );
   }
 
   @override
   Future<void> save({String? serverUrl, String? token, String? locale}) async {
-    final p = await SharedPreferences.getInstance();
-    if (serverUrl != null) await p.setString(_server, serverUrl);
-    if (token != null) await p.setString(_token, token);
-    if (locale != null) await p.setString(_locale, locale);
+    if (serverUrl != null) await _s.write(key: _server, value: serverUrl);
+    if (token != null) await _s.write(key: _token, value: token);
+    if (locale != null) {
+      final p = await SharedPreferences.getInstance();
+      await p.setString(_locale, locale);
+    }
   }
 
   @override
-  Future<void> clearToken() async {
-    final p = await SharedPreferences.getInstance();
-    await p.remove(_token);
-  }
+  Future<void> clearToken() => _s.delete(key: _token);
 }
 
 class MemorySessionStore implements SessionStore {

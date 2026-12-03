@@ -1,12 +1,28 @@
+# Isolated stack: own network + volume; only binds 127.0.0.1 (a Cloudflare Tunnel connector reaches it by container name).
 services:
-  eclipse-backend:
+  eclipse-drama:
     build: .
+    container_name: eclipse-drama
     restart: unless-stopped
-    ports: ["8080:8080"]
+    ports: ["127.0.0.1:18095:8080"]
     environment:
       PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-http://localhost:8080}
       ACCESS_PASSWORD: ${ACCESS_PASSWORD:?set ACCESS_PASSWORD in .env}
     volumes:
       - eclipse-data:/data
+    networks: [eclipse]
+  # Dedicated Cloudflare Tunnel connector (own tunnel; does not touch other tunnels). Token comes from .env, never committed.
+  eclipse-tunnel:
+    image: cloudflare/cloudflared:latest
+    container_name: eclipse-tunnel
+    restart: unless-stopped
+    command: tunnel --no-autoupdate run
+    environment:
+      TUNNEL_TOKEN: ${TUNNEL_TOKEN:?set TUNNEL_TOKEN in .env}
+    depends_on: [eclipse-drama]
+    networks: [eclipse]
 volumes:
   eclipse-data:
+networks:
+  eclipse:
+    name: eclipse-drama

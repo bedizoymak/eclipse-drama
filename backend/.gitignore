@@ -4,3 +4,4 @@ media/src/
 media/inbox/
 *.log
 .env
+.prod-password.txt

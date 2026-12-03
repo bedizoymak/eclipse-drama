@@ -1,43 +1,57 @@
-# Codemagic (cloud macOS) build for Eclipse Drama -> TestFlight. Personal use.
-# One-time setup (needs the user's Apple account; nothing here contains secrets):
-#  1. App Store Connect: create an app record with bundle id com.eclipsemuhendislik.drama.
-#  2. App Store Connect > Users and Access > Integrations: create an API key (App Manager), then in Codemagic
-#     (Teams > Integrations > Developer Portal) add it as "eclipse-asc-key".
-#  3. Codemagic: add this repo, select this codemagic.yaml, and in the "eclipse" env group set API_BASE
-#     (HTTPS URL of your server, e.g. a Tailscale/Cloudflare-tunnel hostname).
+# Eclipse Drama -> internal TestFlight. Same pipeline/secrets as EclipseAI:
+# signing + upload secrets come only from the Codemagic variable group `tekkart_asc`
+# (APP_STORE_CONNECT_ISSUER_ID, _KEY_IDENTIFIER, _PRIVATE_KEY, CERTIFICATE_PRIVATE_KEY). Nothing secret lives in this repo.
 workflows:
-  ios-testflight:
-    name: Eclipse Drama iOS -> TestFlight
+  ios-testflight-internal:
+    name: Eclipse Drama internal TestFlight (signed Release, manual)
     instance_type: mac_mini_m2
     max_build_duration: 40
     working_directory: app
-    integrations:
-      app_store_connect: eclipse-asc-key
     environment:
-      groups: [eclipse]            # API_BASE lives here (not committed)
-      flutter: stable
       xcode: latest
+      flutter: stable
       cocoapods: default
-      ios_signing:
-        distribution_type: app_store
-        bundle_identifier: com.eclipsemuhendislik.drama
+      groups:
+        - tekkart_asc
+      vars:
+        BUNDLE_ID: com.eclipsemuhendislik.drama
+        API_BASE: https://drama.eclipsemuhendislik.com
     scripts:
-      - name: Set up signing
-        script: xcode-project use-profiles
       - name: Flutter packages
         script: flutter pub get
-      - name: Analyze + test
+      - name: Analyze and test
         script: |
           flutter analyze --no-fatal-infos
           flutter test
-      - name: Build IPA
+      - name: App Store signing (reuses the team's Apple Distribution certificate, creates the profile)
         script: |
-          BUILD_NUMBER=$(($(app-store-connect get-latest-testflight-build-number "com.eclipsemuhendislik.drama" 2>/dev/null || echo 0) + 1))
-          flutter build ipa --release --build-number=$BUILD_NUMBER --dart-define=API_BASE=$API_BASE \
-            --export-options-plist=/Users/builder/export_options.plist
+          set -euo pipefail
+          keychain initialize
+          app-store-connect fetch-signing-files "$BUNDLE_ID" --type IOS_APP_STORE --create
+          keychain add-certificates
+          xcode-project use-profiles --custom-export-options='{"testFlightInternalTestingOnly": true}'
+      - name: Next unused build number
+        script: |
+          set -uo pipefail
+          APP_ID="$(app-store-connect apps list --bundle-id-identifier "$BUNDLE_ID" --json 2>/dev/null | python3 -c 'import json,os,sys; d=json.load(sys.stdin); print(next((a["id"] for a in d if a.get("attributes",{}).get("bundleId")==os.environ["BUNDLE_ID"]), ""))' 2>/dev/null || true)"
+          echo "App Store Connect app id: ${APP_ID:-not found}"
+          LATEST=0
+          if [ -n "$APP_ID" ]; then LATEST="$(app-store-connect get-latest-testflight-build-number "$APP_ID" 2>/dev/null || echo 0)"; fi
+          [[ "$LATEST" =~ ^[0-9]+$ ]] || LATEST=0
+          echo "BUILD_NUMBER=$((LATEST + 1))" >> "$CM_ENV"
+      - name: Build signed Release IPA
+        script: |
+          set -euo pipefail
+          flutter build ipa --release --build-number="$BUILD_NUMBER" \
+            --dart-define=API_BASE="$API_BASE" \
+            --export-options-plist="$HOME/export_options.plist"
     artifacts:
       - build/ios/ipa/*.ipa
+      - /tmp/xcodebuild_logs/*.log
     publishing:
       app_store_connect:
-        auth: integration
-        submit_to_testflight: true
+        api_key: $APP_STORE_CONNECT_PRIVATE_KEY
+        key_id: $APP_STORE_CONNECT_KEY_IDENTIFIER
+        issuer_id: $APP_STORE_CONNECT_ISSUER_ID
+        submit_to_testflight: false
+        submit_to_app_store: false

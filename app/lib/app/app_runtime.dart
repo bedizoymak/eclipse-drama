@@ -1,7 +1,10 @@
+import 'dart:async';
+
 import 'package:flutter/widgets.dart';
 
 import '../core/api/api_client.dart';
 import '../core/api/models.dart';
+import '../core/cache/video_cache.dart';
 import '../core/i18n/app_strings.dart';
 
 class AppRuntime extends ChangeNotifier {
@@ -11,12 +14,22 @@ class AppRuntime extends ChangeNotifier {
     required this.onSignOut,
     this.onLocaleChanged,
     this.localeCode = 'en-US',
+    this.videoCache,
+    this.autoRefreshInterval = const Duration(seconds: 15),
   });
 
   final EclipseApiClient client;
   final String serverUrl;
   final VoidCallback onSignOut;
   final void Function(String locale)? onLocaleChanged;
+
+  /// Bounded on-disk episode cache (null on web).
+  final VideoCache? videoCache;
+
+  /// How often the catalog is re-checked so background imports show up.
+  final Duration autoRefreshInterval;
+  Timer? _autoRefresh;
+  bool _disposed = false;
 
   String localeCode;
   AppConfig config = const AppConfig();
@@ -49,6 +62,38 @@ class AppRuntime extends ChangeNotifier {
       loading = false;
       notifyListeners();
     }
+    _startAutoRefresh();
+  }
+
+  String _fingerprint(List<CatalogDrama> items) => items
+      .map((d) => '${d.dramaId}:${d.episodeCount}:${d.readyEpisodeCount}:${d.title}')
+      .join('|');
+
+  void _startAutoRefresh() {
+    _autoRefresh?.cancel();
+    if (_disposed || autoRefreshInterval == Duration.zero) return;
+    _autoRefresh = Timer.periodic(autoRefreshInterval, (_) => pollCatalog());
+  }
+
+  /// Re-reads the catalog and notifies listeners only when something changed
+  /// (new drama, new/ready episodes). Failures are ignored (retried next tick).
+  Future<bool> pollCatalog() async {
+    try {
+      final next = await client.fetchCatalog();
+      if (_disposed || _fingerprint(next) == _fingerprint(catalog)) return false;
+      catalog = next;
+      notifyListeners();
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    _autoRefresh?.cancel();
+    super.dispose();
   }
 
   Future<void> refreshCatalog() async {

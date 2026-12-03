@@ -34,9 +34,9 @@ class _DramaDetailScreenState extends State<DramaDetailScreen> {
     }
   }
 
-  void _play(DramaEpisode episode) {
+  Future<void> _play(DramaEpisode episode) async {
     final runtime = AppRuntimeScope.of(context);
-    Navigator.of(context).push(
+    await Navigator.of(context).push(
       MaterialPageRoute(
         builder: (_) => AppRuntimeScope(
           runtime: runtime,
@@ -50,6 +50,8 @@ class _DramaDetailScreenState extends State<DramaDetailScreen> {
         ),
       ),
     );
+    // Coming back from the player: refresh the Resume label/target.
+    if (mounted) setState(() {});
   }
 
   @override

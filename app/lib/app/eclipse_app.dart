@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../core/api/api_client.dart';
+import '../core/cache/video_cache.dart';
 import '../core/api/models.dart';
 import '../core/session/session_store.dart';
 import '../features/connect/connect_screen.dart';
@@ -17,6 +18,7 @@ class EclipseApp extends StatefulWidget {
   const EclipseApp({
     required this.store,
     this.transportFactory,
+    this.videoCache,
     super.key,
   });
 
@@ -24,6 +26,7 @@ class EclipseApp extends StatefulWidget {
 
   /// Test hook: supply a fake transport for a given server.
   final TransportFactory? transportFactory;
+  final VideoCache? videoCache;
 
   @override
   State<EclipseApp> createState() => _EclipseAppState();
@@ -75,6 +78,7 @@ class _EclipseAppState extends State<EclipseApp> {
     runtime?.dispose();
     final rt = AppRuntime(
       client: _client(serverUrl, token),
+      videoCache: widget.videoCache,
       serverUrl: serverUrl,
       localeCode: locale,
       onSignOut: _signOut,
