@@ -215,8 +215,8 @@ const server = http.createServer(async (req, res) => {
       if (!abs.startsWith(path.join(MEDIA_DIR, 'library') + path.sep)) { res.writeHead(403, CORS); return res.end(); }
       return serveFile(req, res, abs);
     }
-    if (url.pathname === '/admin' || url.pathname === '/admin/') return serveFile(req, res, path.join(__dirname, 'admin.html'));
-    if (url.pathname === '/admin/uploader-core.js') { res.writeHead(200, { 'content-type': 'text/javascript; charset=utf-8' }); return res.end(fs.readFileSync(path.join(__dirname, 'uploader-core.js'))); }
+    if (url.pathname === '/admin' || url.pathname === '/admin/') { res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' }); return res.end(fs.readFileSync(path.join(__dirname, 'admin.html'))); }
+    if (url.pathname === '/admin/uploader-core.js') { res.writeHead(200, { 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'no-store' }); return res.end(fs.readFileSync(path.join(__dirname, 'uploader-core.js'))); }
 
     const route_ = routes.find((r) => r.method === req.method && r.re.test(url.pathname));
     if (!route_) throw new ApiError(404, 'APP_NOT_FOUND', 'Route not found.');
