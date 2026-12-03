@@ -51,6 +51,7 @@ class AppStrings {
         'Bu cihazda video oynatma kullanılamıyor.',
       );
   String get episodes => _p('Episodes', 'Bölümler');
+  String get playbackSpeed => _p('Playback speed', 'Oynatma hızı');
   String get episodeList => _p('Episode List', 'Bölüm Listesi');
   String episode(int n) => _p('Episode $n', '$n. Bölüm');
   String episodesReady(int count) => _p('$count ready', '$count bölüm hazır');

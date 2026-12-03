@@ -66,6 +66,10 @@ class _PlayerScreenState extends State<PlayerScreen>
   late final List<DramaEpisode> feed;
   final sessions = <String, _EpisodeSession>{};
   int index = 0;
+  bool overlayVisible = true;
+  Timer? overlayTimer;
+  double speed = 1.0;
+  static const speeds = [1.0, 1.25, 1.5, 2.0];
   Timer? progressTimer;
   bool initialized = false;
 
@@ -111,6 +115,7 @@ class _PlayerScreenState extends State<PlayerScreen>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     progressTimer?.cancel();
+    overlayTimer?.cancel();
     _saveProgress();
     for (final s in sessions.values) {
       s.dispose();
@@ -139,6 +144,7 @@ class _PlayerScreenState extends State<PlayerScreen>
   /// Makes page [i] active: prepares/plays it and preloads the next one.
   void _activate(int i) {
     index = i;
+    _showOverlay();
     _prepare(_sessionFor(i));
     if (i + 1 < feed.length) _prepare(_sessionFor(i + 1)); // preload
     // Free memory: keep only previous, current and next controllers.
@@ -162,6 +168,7 @@ class _PlayerScreenState extends State<PlayerScreen>
       if (c == null || !c.value.isInitialized) continue;
       final active = entry.key == feed[index].episodeId;
       if (active && !c.value.isPlaying && !entry.value.ended) {
+        c.setPlaybackSpeed(speed);
         c.play();
       } else if (!active && c.value.isPlaying) {
         c.pause();
@@ -319,6 +326,21 @@ class _PlayerScreenState extends State<PlayerScreen>
     );
   }
 
+  /// Shows the title overlay and hides it again (slide down) after 5 seconds.
+  void _showOverlay() {
+    overlayTimer?.cancel();
+    if (!overlayVisible && mounted) setState(() => overlayVisible = true);
+    overlayTimer = Timer(const Duration(seconds: 5), () {
+      if (mounted) setState(() => overlayVisible = false);
+    });
+  }
+
+  void _cycleSpeed() {
+    final next = speeds[(speeds.indexOf(speed) + 1) % speeds.length];
+    setState(() => speed = next);
+    sessions[feed[index].episodeId]?.controller?.setPlaybackSpeed(next);
+  }
+
   @override
   Widget build(BuildContext context) {
     final runtime = AppRuntimeScope.of(context);
@@ -345,6 +367,7 @@ class _PlayerScreenState extends State<PlayerScreen>
                   session: session,
                   strings: strings,
                   enableNativeVideo: widget.enableNativeVideo,
+                  onTap: _showOverlay,
                   onRetry: () {
                     session.error = null;
                     _prepare(session);
@@ -387,6 +410,13 @@ class _PlayerScreenState extends State<PlayerScreen>
                       ),
                       const SizedBox(height: 16),
                       _ActionButton(
+                        tooltip: strings.playbackSpeed,
+                        onPressed: _cycleSpeed,
+                        icon: const Icon(Icons.speed_rounded),
+                        label: '${speed == speed.roundToDouble() ? speed.toInt() : speed}x',
+                      ),
+                      const SizedBox(height: 16),
+                      _ActionButton(
                         tooltip: strings.episodeList,
                         onPressed: () => _showEpisodeList(strings),
                         icon: const Icon(Icons.list_alt),
@@ -400,7 +430,14 @@ class _PlayerScreenState extends State<PlayerScreen>
                   right: 84,
                   bottom: 28,
                   child: IgnorePointer(
-                    child: Text(
+                    child: AnimatedSlide(
+                      offset: overlayVisible ? Offset.zero : const Offset(0, 1.5),
+                      duration: const Duration(milliseconds: 350),
+                      curve: Curves.easeInOut,
+                      child: AnimatedOpacity(
+                        opacity: overlayVisible ? 1 : 0,
+                        duration: const Duration(milliseconds: 350),
+                        child: Text(
                       title,
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
@@ -409,6 +446,8 @@ class _PlayerScreenState extends State<PlayerScreen>
                         fontSize: 17,
                         fontWeight: FontWeight.w800,
                         shadows: [Shadow(blurRadius: 6)],
+                      ),
+                    ),
                       ),
                     ),
                   ),
@@ -428,6 +467,7 @@ class _EpisodePage extends StatelessWidget {
     required this.strings,
     required this.enableNativeVideo,
     required this.onRetry,
+    required this.onTap,
     super.key,
   });
 
@@ -435,6 +475,7 @@ class _EpisodePage extends StatelessWidget {
   final AppStrings strings;
   final bool enableNativeVideo;
   final VoidCallback onRetry;
+  final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
@@ -450,11 +491,17 @@ class _EpisodePage extends StatelessWidget {
             if (ready)
               GestureDetector(
                 behavior: HitTestBehavior.opaque,
-                onTap: () => controller.value.isPlaying
-                    ? controller.pause()
-                    : controller.play(),
+                onTap: () {
+                  onTap();
+                  controller.value.isPlaying
+                      ? controller.pause()
+                      : controller.play();
+                },
+                // Vertical videos fill the screen; landscape ones are shown whole.
                 child: FittedBox(
-                  fit: BoxFit.cover,
+                  fit: controller.value.size.width / controller.value.size.height < 0.75
+                      ? BoxFit.cover
+                      : BoxFit.contain,
                   clipBehavior: Clip.hardEdge,
                   child: SizedBox(
                     width: controller.value.size.width,
