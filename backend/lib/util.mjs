@@ -62,10 +62,11 @@ export async function assertFetchableHost(host) {
 export const UA = 'EclipseDramaImporter/1.0 (+personal use; respects robots.txt)';
 
 /** fetch with timeout, size cap, manual redirects (host re-validated), identifying User-Agent. */
-export async function safeFetch(url, { timeoutMs = 20000, maxBytes = 5 * 1024 * 1024, headers = {}, asBuffer = true } = {}) {
+export async function safeFetch(url, { timeoutMs = 20000, maxBytes = 5 * 1024 * 1024, headers = {}, asBuffer = true, validateTarget } = {}) {
   let current = url;
   for (let hop = 0; hop < 5; hop++) {
     const u = new URL(current);
+    await validateTarget?.(u);
     if (!/^https?:$/.test(u.protocol)) throw new ApiError(422, 'UNSUPPORTED_SOURCE', 'Only http(s) URLs are supported.');
     if (isBlockedHost(u.hostname)) throw new ApiError(422, 'NOT_AUTHORIZED', 'This host serves content from commercial short-drama apps without a license; it cannot be imported.');
     await assertFetchableHost(u.hostname);

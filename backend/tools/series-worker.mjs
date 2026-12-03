@@ -1,0 +1,129 @@
+import { execFile } from 'node:child_process';
+import { openAsBlob } from 'node:fs';
+import { appendFile, mkdtemp, rm, realpath } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { promisify } from 'node:util';
+import { fileURLToPath } from 'node:url';
+import { setTimeout as delay } from 'node:timers/promises';
+import { fetchSeriesHTML, seriesFromHtml } from '../lib/series.mjs';
+import { ApiError, robotsAllows, safeFetch } from '../lib/util.mjs';
+
+const exec = promisify(execFile);
+const endpoint = new URL(process.env.ECLIPSE_SERIES_SERVER || 'https://drama.eclipsemuhendislik.com');
+const token = process.env.SERIES_WORKER_TOKEN;
+const extension = process.env.SERIES_FETCHV_DIR;
+const browserWorker = fileURLToPath(new URL('./fetchv-episode.mjs', import.meta.url));
+const logFile = process.env.SERIES_WORKER_LOG || 'series-worker.log';
+if (!token || !extension || (endpoint.protocol !== 'https:' && !['127.0.0.1','localhost'].includes(endpoint.hostname)) ||
+    endpoint.username || endpoint.password || endpoint.pathname !== '/' || endpoint.search || endpoint.hash) {
+  throw new Error('SERIES_WORKER_TOKEN, SERIES_FETCHV_DIR ve bir HTTPS sunucu adresi gerekiyor.');
+}
+
+async function request(route, { lease, body, headers = {} } = {}) {
+  const response = await fetch(new URL(route, endpoint), {
+    method: 'POST', redirect: 'error', signal: AbortSignal.timeout(body instanceof Blob ? 100_000 : 15_000),
+    headers: { authorization: 'Bearer ' + token, ...headers, ...(lease ? { 'x-worker-lease': lease } : {}) }, body,
+  });
+  if (!response.ok) {
+    const error = new Error('Eclipse worker HTTP ' + response.status);
+    error.status = response.status;
+    throw error;
+  }
+  return response.json();
+}
+
+function failureCode(error) {
+  if (error instanceof ApiError && error.code === 'SOURCE_RATE_LIMIT') return error.code;
+  if (error instanceof ApiError && (error.code === 'NOT_AUTHORIZED' || error.status === 403)) return 'NOT_AUTHORIZED';
+  if (error.code === 'TOO_LARGE') return error.code;
+  const text = String(error.stderr || error.message);
+  if (/istek sınırı|HTTP hatası: 429/i.test(text)) return 'SOURCE_RATE_LIMIT';
+  if (/DRM|oynatma isteği HTTP (401|403)|HTTP hatası: (401|403)/i.test(text)) return 'NOT_AUTHORIZED';
+  if (/Executable doesn't exist|Cannot find package|manifest.json/i.test(text)) return 'SERIES_NOT_CONFIGURED';
+  return 'EPISODE_DOWNLOAD_FAILED';
+}
+
+async function log(message) {
+  const line = new Date().toISOString() + ' ' + message;
+  console.log(line);
+  await appendFile(logFile, line + '\n').catch(() => {});
+}
+
+async function run(task) {
+  const dir = await mkdtemp(path.join(tmpdir(), 'eclipse-series-episode-'));
+  const route = '/series-worker/' + encodeURIComponent(task.id);
+  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
+    /^(?:PATH|PATHEXT|SYSTEMROOT|WINDIR|SYSTEMDRIVE|TEMP|TMP|TMPDIR|USERPROFILE|HOME|LOCALAPPDATA|APPDATA|DISPLAY|WAYLAND_DISPLAY|XDG_RUNTIME_DIR|PLAYWRIGHT_BROWSERS_PATH)$/i.test(key)));
+  try {
+    if (task.kind === 'catalog') {
+      const html = await fetchSeriesHTML(task.url);
+      const catalog = seriesFromHtml(html, task.url);
+      let cover;
+      if (catalog.coverUrl) {
+        try {
+          const origin = new URL(task.url).origin;
+          const result = await safeFetch(catalog.coverUrl, { maxBytes: 3 * 1024 * 1024, validateTarget(url) {
+            if (url.origin !== origin) throw Error('Dış kapak yönlendirmesi.');
+          } });
+          if (result.res.ok && /^image\/(?:jpeg|png|webp)\b/i.test(result.res.headers.get('content-type') || '')) {
+            cover = result.body.toString('base64');
+          }
+        } catch { /* server uses the first video frame */ }
+      }
+      await request(route + '/catalog', { lease: task.lease, body: JSON.stringify({ html, cover }),
+        headers: { 'content-type': 'application/json' } });
+      await log('Katalog aktarıldı · ' + catalog.episodes.length + ' bölüm');
+      return;
+    }
+    if (task.kind !== 'episode' || !(await robotsAllows(task.url))) {
+      throw new ApiError(422, 'NOT_AUTHORIZED', 'Bölüm adresi otomatik erişime kapalı.');
+    }
+    const { stdout } = await exec(process.execPath, [browserWorker, task.url], {
+      env: { ...env, FETCHV_EXTENSION: path.resolve(extension), FETCHV_DOWNLOAD_DIR: dir,
+        FETCHV_EXPECT_EPISODE: String(task.episode), FETCHV_REQUIRE_SOURCE: '1',
+        FETCHV_HEADLESS: process.env.SERIES_HEADLESS === '1' ? '1' : '0' },
+      timeout: 110_000, windowsHide: true, maxBuffer: 128 * 1024,
+    });
+    const result = JSON.parse(stdout);
+    const file = await realpath(result.file);
+    if (path.dirname(file) !== await realpath(dir) || !/\.mp4$/i.test(file)) throw Error('Invalid worker result.');
+    const blob = await openAsBlob(file);
+    if (blob.size > 90 * 1024 * 1024) throw Object.assign(new Error('Size limit.'), { code: 'TOO_LARGE' });
+    await request(route + '/video', { lease: task.lease, body: blob, headers: {
+      'content-type': 'application/octet-stream', 'x-video-duration': String(result.duration),
+      'x-source-match': result.matchingMethod,
+    } });
+    await log('Bölüm ' + task.episode + ' aktarıldı');
+  } catch (error) {
+    const code = failureCode(error);
+    await log((task.episode ? 'Bölüm ' + task.episode : 'Katalog') + ' · ' + code);
+    try {
+      await request(route + '/fail', { lease: task.lease, body: JSON.stringify({ code }),
+        headers: { 'content-type': 'application/json' } });
+    } catch (reportError) {
+      if (reportError.status !== 409) console.error(reportError.message);
+    }
+  } finally {
+    await rm(dir, { recursive: true, force: true }).catch(() => {});
+  }
+}
+
+await log('Eclipse Drama Windows çalışanı hazır: ' + endpoint.origin);
+let lastError;
+let connected = false;
+for (;;) {
+  try {
+    const { task } = await request('/series-worker/claim');
+    if (!connected) { connected = true; await log('Sunucu bağlantısı doğrulandı.'); }
+    lastError = undefined;
+    if (task) await run(task);
+    await delay(task ? 5500 : 2500);
+  } catch (error) {
+    if (lastError !== error.message) await log(error.message);
+    lastError = error.message;
+    connected = false;
+    await delay(15000);
+  }
+}
+

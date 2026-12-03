@@ -18,11 +18,12 @@ table{width:100%;border-collapse:collapse}td{padding:4px 6px;border-bottom:1px s
 <main>
 <div id="msg"></div>
 
-<div class="card"><h3>Add drama by URL</h3>
- <div class="row"><input id="url" placeholder="Page, direct mp4/m3u8, archive.org item or folder:&lt;name&gt;" style="flex:1;min-width:260px"><button onclick="addUrl()">Add</button></div>
- <div class="row" id="rights" style="display:none"><label><input type="checkbox" id="own"> I own this content or hold a license to use it</label><input id="note" placeholder="Note (optional)" style="flex:1"></div>
- <div class="row" id="dup" style="display:none"><span id="dupText"></span><button class="sec" onclick="addUrl('skip')">Skip</button><button onclick="addUrl('merge')">Merge</button></div>
- <small>Only authorized sources are imported: your own folders/NAS, open-license sources (Internet Archive, Wikimedia, Blender) and pages/URLs you confirm you own. DRM, tokenized URLs, login/anti-bot walls and commercial-app rips are refused.</small>
+<div class="card"><h3>Bağlantıdan dizi ekle</h3>
+ <form id="seriesUrlForm">
+  <div class="row"><input id="seriesUrl" type="url" required aria-label="Dizi sayfası adresi" placeholder="Mini Dizi İzle veya Shortizle dizi bağlantısı" style="flex:1;min-width:260px"><button id="seriesQueueBtn" type="submit">Kuyruğa ekle</button></div>
+  <div class="row"><label><input type="checkbox" id="seriesRights" required> Bu diziyi indirme ve kitaplıkta yayınlama hakkım var.</label></div>
+  <small>Sunucu bölümleri ve kapağı alır. Dizi, tüm bölümler doğrulandıktan sonra kitaplıkta yayınlanır.</small>
+ </form>
 </div>
 
 <div class="card"><h3>Klasör / dosya yükle (otomatik içe aktar)</h3>
@@ -44,15 +45,14 @@ const msg=t=>$('msg').textContent=t||'';
 async function api(m,p,b,raw){const r=await fetch(p,{method:m,headers:{authorization:'Bearer '+T,...(raw?{}:{'content-type':'application/json'})},body:raw?b:b?JSON.stringify(b):undefined});const j=await r.json().catch(()=>({}));if(r.status===401&&p!=='/auth/login'){logout();throw {status:401,error:{message:'Login required'}}}if(!r.ok)throw {status:r.status,...j};return j}
 async function login(){try{T=(await api('POST','/auth/login',{password:$('pw').value})).token;localStorage.eclipseToken=T;msg('');refresh()}catch(e){msg(e.error?.message||'Login failed')}}
 function logout(){T='';localStorage.removeItem('eclipseToken');$('jobs').textContent='—';$('dramas').textContent='—'}
-let lastUrl='';
-async function addUrl(dupAction){
- const url=$('url').value.trim();if(!url)return;msg('');$('dup').style.display='none';
- try{const r=await api('POST','/imports',{url,rightsConfirmed:$('own').checked,rightsNote:$('note').value,onDuplicate:dupAction});
-  if(r.skipped)msg('Skipped: already in library.');else{msg('Queued.');$('url').value='';$('rights').style.display='none';$('own').checked=false}refresh()}
- catch(e){const c=e.error?.code;
-  if(c==='NEEDS_RIGHTS_CONFIRMATION'){$('rights').style.display='flex';msg(e.error.message+'\nTick the box and press Add again.')}
-  else if(c==='DUPLICATE'&&e.error.existingDramaId){$('dup').style.display='flex';$('dupText').textContent=e.error.message}
-  else msg((c?c+': ':'')+(e.error?.message||'Error'))}}
+$('seriesUrlForm').addEventListener('submit',async e=>{
+ e.preventDefault();const button=$('seriesQueueBtn');button.disabled=true;msg('');
+ try{const r=await api('POST','/series-imports',{url:$('seriesUrl').value.trim(),rightsConfirmed:$('seriesRights').checked});
+  msg(r.existing?'Dizi işi zaten kuyrukta veya yeniden başlatıldı.':'Dizi sunucu kuyruğuna alındı.');
+  $('seriesUrlForm').reset();await refresh()}
+ catch(e){msg(e.error?.message||'Dizi kuyruğa eklenemedi.')}
+ finally{button.disabled=false}
+});
 const setInfo=t=>$('upl').textContent=t;
 const uploadOne=(series,name,file)=>api('POST','/uploads/'+encodeURIComponent(series)+'/'+encodeURIComponent(name),file,true);
 async function importSeries(series){try{await api('POST','/imports',{url:'folder:'+series,onDuplicate:'merge'});refresh();return 'İçe aktarma kuyruğa alındı: '+series+' (aşağıdaki Imports listesinden izle)'}catch(e){return (e.error?.code||'')+' '+(e.error?.message||'hata')}}

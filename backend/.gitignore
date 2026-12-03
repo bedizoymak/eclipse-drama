@@ -4,6 +4,8 @@ media/src/
 media/inbox/
 *.log
 .env
+.worker.env
+node_modules/
 .prod-password.txt
 stt-build.log
 
@@ -12,3 +14,4 @@ eval/results/
 eval/*.json
 eval/*.vtt
 eval/*.log
+eval/work/

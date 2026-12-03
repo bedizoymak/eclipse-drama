@@ -3,8 +3,17 @@
   "version": "0.2.0",
   "private": true,
   "type": "module",
-  "description": "Private single-user streaming backend for Eclipse Drama (no npm dependencies; needs Node >= 22 and ffmpeg).",
-  "scripts": { "start": "node server.mjs", "test": "node --test test/" },
-  "engines": { "node": ">=22.5" },
-  "license": "Apache-2.0"
+  "description": "Private streaming backend for Eclipse Drama (Node >= 22.5 and FFmpeg).",
+  "scripts": {
+    "start": "node --env-file-if-exists=.env server.mjs",
+    "series-worker": "node --env-file-if-exists=.env --env-file-if-exists=.worker.env tools/series-worker.mjs",
+    "test": "node --test test/"
+  },
+  "engines": {
+    "node": ">=22.5"
+  },
+  "license": "Apache-2.0",
+  "dependencies": {
+    "playwright": "1.65.2"
+  }
 }

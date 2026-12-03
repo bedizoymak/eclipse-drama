@@ -1,9 +1,11 @@
 // Persistent import queue. Jobs live in SQLite (survive restarts); one job runs at a time, episodes sequentially.
 import fs from 'node:fs';
 import path from 'node:path';
+import { createHash } from 'node:crypto';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { pickAdapter, authorize } from './adapters.mjs';
+import { seriesAdapter, seriesURL } from './series.mjs';
 import { downloadStreamToMp4, makePlayableMp4, probe, thumbnail, toVtt } from './media.mjs';
 import { ApiError, isBlockedHost, json, normalizeTitle, normalizeUrl, now, rid, safeFetch, slugify, sleep } from './util.mjs';
 
@@ -12,7 +14,7 @@ const BACKOFF_MS = Number(process.env.IMPORT_BACKOFF_MS || 2000);
 const ATTEMPTS = 3;
 const ACTIVE = ['queued', 'fetching', 'extracting', 'validating', 'importing'];
 
-export function createImporter({ db, mediaDir, dataDir, log = console.log }) {
+export function createImporter({ db, mediaDir, dataDir, seriesWorker = null, log = console.log }) {
   const lib = path.join(mediaDir, 'library');
   const tmpRoot = path.join(dataDir, 'tmp');
   let running = false;
@@ -24,6 +26,13 @@ export function createImporter({ db, mediaDir, dataDir, log = console.log }) {
     onDuplicate: r.on_duplicate, createdAt: r.created, updatedAt: r.updated,
   });
   const getRow = (id) => db.prepare('SELECT * FROM import_jobs WHERE id=?').get(id);
+  const setQueued = (id, url, norm, adapter, rightsConfirmed, rightsNote, onDuplicate, episodes = [], title = null, dramaId = null) => {
+    db.prepare(`INSERT INTO import_jobs(id,url,norm_url,status,done,total,title,cover_url,drama_id,adapter,rights_confirmed,rights_note,on_duplicate,episodes,created,updated)
+      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(id, url, norm, 'queued', 0, episodes.length, title, null, dramaId, adapter,
+      rightsConfirmed ? 1 : 0, rightsNote, onDuplicate, JSON.stringify(episodes), now(), now());
+    kick();
+    return { job: rowToJob(getRow(id)) };
+  };
   const save = (id, patch) => {
     const cols = { status: 'status', done: 'done', total: 'total', title: 'title', cover_url: 'cover_url', drama_id: 'drama_id', error: 'error', adapter: 'adapter' };
     const sets = []; const vals = [];
@@ -65,11 +74,21 @@ export function createImporter({ db, mediaDir, dataDir, log = console.log }) {
     if (dup && onDuplicate === 'skip') return { skipped: true, dramaId: dup.dramaId };
 
     const id = rid('imp');
-    db.prepare(`INSERT INTO import_jobs(id,url,norm_url,status,done,total,title,cover_url,drama_id,adapter,rights_confirmed,rights_note,on_duplicate,episodes,created,updated)
-      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(id, url, norm, 'queued', 0, eps.length, meta.title, null, dup && onDuplicate === 'merge' ? dup.dramaId : null, adapter.id,
-      rightsConfirmed ? 1 : 0, rightsNote, onDuplicate, JSON.stringify(eps.map((e) => ({ number: e.number, title: e.title, status: 'pending', error: null }))), now(), now());
-    kick();
-    return { job: rowToJob(getRow(id)) };
+    return setQueued(id, url, norm, adapter.id, rightsConfirmed, rightsNote, onDuplicate,
+      eps.map(e => ({ number: e.number, title: e.title, status: 'pending', error: null })), meta.title,
+      dup && onDuplicate === 'merge' ? dup.dramaId : null);
+  }
+
+  async function submitSeries({ url, rightsConfirmed }) {
+    url = seriesURL(String(url || '').trim());
+    await authorize(seriesAdapter, { url, rightsConfirmed });
+    if (!process.env.SERIES_FETCHV_DIR && !seriesWorker) throw new ApiError(422, 'SERIES_NOT_CONFIGURED', 'Sunucuda FetchV otomasyonu yapılandırılmamış.');
+    const norm = normalizeUrl(url);
+    const active = db.prepare(`SELECT id FROM import_jobs WHERE norm_url=? AND status IN (${ACTIVE.map(() => '?').join(',')})`).get(norm, ...ACTIVE);
+    if (active) return { job: get(active.id), existing: true };
+    const failed = db.prepare("SELECT id FROM import_jobs WHERE norm_url=? AND adapter=? AND status='failed' ORDER BY created DESC LIMIT 1").get(norm, seriesAdapter.id);
+    if (failed) return { job: retry(failed.id), existing: true };
+    return setQueued(rid('imp'), url, norm, seriesAdapter.id, rightsConfirmed, '', 'merge');
   }
 
   const list = () => db.prepare('SELECT * FROM import_jobs ORDER BY created DESC LIMIT 100').all().map(rowToJob);
@@ -123,8 +142,10 @@ export function createImporter({ db, mediaDir, dataDir, log = console.log }) {
 
   async function runJob(id) {
     const r = getRow(id); const url = r.url;
-    const adapter = pickAdapter(url);
-    const ctx = { url, rightsConfirmed: !!r.rights_confirmed, rightsNote: r.rights_note || '' };
+    const isSeries = r.adapter === seriesAdapter.id;
+    const adapter = isSeries ? seriesAdapter : pickAdapter(url);
+    const ctx = { url, rightsConfirmed: !!r.rights_confirmed, rightsNote: r.rights_note || '', workDir: path.join(tmpRoot, id),
+      downloadEpisode: seriesWorker?.download, fetchCatalog: seriesWorker?.catalog };
     try {
       save(id, { status: 'fetching', error: null });
       const meta = await withRetry(() => adapter.fetchMetadata(ctx), 'metadata');
@@ -135,14 +156,27 @@ export function createImporter({ db, mediaDir, dataDir, log = console.log }) {
 
       // register / merge the drama
       let dramaId = getRow(id).drama_id;
+      if (isSeries && !dramaId) {
+        const duplicate = findDuplicate({ norm: r.norm_url, sourceId: meta.sourceId, title: meta.title, count: eps.length });
+        if (duplicate) {
+          const prior = db.prepare('SELECT source_norm,published FROM dramas WHERE id=?').get(duplicate.dramaId);
+          const ready = db.prepare("SELECT num FROM episodes WHERE drama_id=? AND published=1 AND video!='' ORDER BY num").all(duplicate.dramaId);
+          if (prior?.published && ready.length === eps.length && eps.every((ep, i) => ep.number === ready[i].num)) {
+            save(id, { drama_id: duplicate.dramaId, status: 'done', total: ready.length, done: ready.length,
+              episodes: eps.map(ep => ({ number: ep.number, title: ep.title, status: 'done', error: null })) });
+            return;
+          }
+          if (prior?.source_norm === r.norm_url) dramaId = duplicate.dramaId;
+        }
+      }
       if (!dramaId) {
         const existing = db.prepare('SELECT id FROM dramas WHERE source_norm=?').get(r.norm_url);
         dramaId = existing ? existing.id : `${slugify(meta.title)}-${Math.random().toString(36).slice(2, 6)}`;
       }
       if (!db.prepare('SELECT 1 FROM dramas WHERE id=?').get(dramaId)) {
         db.prepare(`INSERT INTO dramas(id,title,summary,language,tags,year,added_at,source_url,source_norm,source_id,rights_level,rights_note,published)
-          VALUES(?,?,?,?,?,?,?,?,?,?,?,?,1)`).run(dramaId, meta.title, meta.description || '', meta.language || '', JSON.stringify(meta.tags || []), meta.year || null, now(), url, r.norm_url, meta.sourceId || null,
-          auth.level, `${auth.reason}`);
+          VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(dramaId, meta.title, meta.description || '', meta.language || '', JSON.stringify(meta.tags || []), meta.year || null, now(), url, r.norm_url, meta.sourceId || null,
+          auth.level, `${auth.reason}`, isSeries ? 0 : 1);
       } else {
         db.prepare('UPDATE dramas SET rights_level=?, rights_note=? WHERE id=?').run(auth.level, auth.reason, dramaId);
       }
@@ -150,17 +184,20 @@ export function createImporter({ db, mediaDir, dataDir, log = console.log }) {
 
       // reconcile discovered episodes with stored statuses (keeps finished ones on retry)
       const prev = json(getRow(id).episodes, []);
-      const state = eps.map((e, i) => { const old = prev.find((p) => p.number === e.number) || prev[i]; return { number: e.number, title: e.title, status: old?.status === 'done' ? 'done' : 'pending', error: null, ref: e.ref }; });
+      const state = eps.map((e, i) => { const old = prev.find((p) => p.number === e.number) || (!isSeries ? prev[i] : undefined); return {
+        number: e.number, title: e.title, status: old?.status === 'done' ? 'done' : 'pending', error: null, ref: e.ref,
+        ...(old?.sha256 ? { sha256: old.sha256 } : {}),
+      }; });
       save(id, { episodes: state, total: state.length, done: state.filter((e) => e.status === 'done').length });
 
       // poster
-      if (meta.coverUrl) await importCover(dramaId, meta.coverUrl).catch((e) => log(`[import ${id}] cover skipped: ${e.message}`));
+      if (meta.coverUrl) await importCover(dramaId, meta.coverUrl, isSeries ? new URL(url).origin : null).catch((e) => log(`[import ${id}] cover skipped: ${e.message}`));
 
       save(id, { status: 'importing' });
       for (let i = 0; i < state.length; i++) {
         const ep = state[i];
         // re-import of an existing local episode: pick up newly added subtitle files
-        if (ep.status === 'done' || db.prepare("SELECT 1 FROM episodes WHERE drama_id=? AND num=? AND video!=''").get(dramaId, ep.number)) {
+        if (!isSeries && (ep.status === 'done' || db.prepare("SELECT 1 FROM episodes WHERE drama_id=? AND num=? AND video!=''").get(dramaId, ep.number))) {
           try {
             const st = await adapter.resolveStream(ctx, eps[i]);
             if (st.kind === 'file') {
@@ -173,8 +210,10 @@ export function createImporter({ db, mediaDir, dataDir, log = console.log }) {
         if (db.prepare('SELECT 1 FROM episodes WHERE drama_id=? AND num=? AND video!=\'\'').get(dramaId, ep.number)) { ep.status = 'done'; save(id, { episodes: state, done: state.filter((e) => e.status === 'done').length }); continue; }
         ep.status = 'importing'; save(id, { episodes: state });
         try {
-          await withRetry(() => importEpisode({ adapter, ctx, dramaId, ep: eps[i], jobId: id, auth }), `episode ${ep.number}`);
+          const usedHashes = isSeries ? new Set(state.filter(e => e.number !== ep.number && e.sha256).map(e => e.sha256)) : null;
+          const result = await withRetry(() => importEpisode({ adapter, ctx, dramaId, ep: eps[i], jobId: id, auth, usedHashes }), `episode ${ep.number}`);
           ep.status = 'done'; ep.error = null;
+          if (result.sha256) ep.sha256 = result.sha256;
         } catch (e) { ep.status = 'failed'; ep.error = e.message || String(e); log(`[import ${id}] episode ${ep.number} failed: ${ep.error}`); }
         save(id, { episodes: state, done: state.filter((x) => x.status === 'done').length });
       }
@@ -184,19 +223,31 @@ export function createImporter({ db, mediaDir, dataDir, log = console.log }) {
       }
       const failed = state.filter((e) => e.status === 'failed');
       if (failed.length) save(id, { status: 'failed', error: `${failed.length} of ${state.length} episode(s) failed. Use “Retry failed”.` });
-      else save(id, { status: 'done', error: null });
+      else {
+        if (isSeries) {
+          db.exec('BEGIN');
+          try {
+            db.prepare("UPDATE episodes SET published=1 WHERE drama_id=? AND video!=''").run(dramaId);
+            db.prepare('UPDATE dramas SET published=1 WHERE id=?').run(dramaId);
+            save(id, { status: 'done', error: null });
+            db.exec('COMMIT');
+          } catch (error) { db.exec('ROLLBACK'); throw error; }
+        } else save(id, { status: 'done', error: null });
+      }
       if (!state.some((e) => e.status === 'done') && !db.prepare('SELECT 1 FROM episodes WHERE drama_id=?').get(dramaId)) db.prepare('DELETE FROM dramas WHERE id=?').run(dramaId);
     } catch (e) {
       save(id, { status: 'failed', error: e instanceof ApiError ? `${e.code}: ${e.message}` : e.message || String(e) });
     } finally { fs.rmSync(path.join(tmpRoot, id), { recursive: true, force: true }); }
   }
 
-  async function importCover(dramaId, coverUrl) {
+  async function importCover(dramaId, coverUrl, allowedOrigin = null) {
     const dest = path.join(lib, dramaId, 'poster.jpg');
     fs.mkdirSync(path.dirname(dest), { recursive: true });
     let src = coverUrl;
     if (/^https?:/i.test(coverUrl)) {
-      const { res, url } = await safeFetch(coverUrl, { asBuffer: false, timeoutMs: 20000 });
+      const { res, url } = await safeFetch(coverUrl, { asBuffer: false, timeoutMs: 20000, validateTarget(target) {
+        if (allowedOrigin && target.origin !== allowedOrigin) throw new Error('Kapak farklı bir siteye yönlendirildi.');
+      } });
       if (!res.ok || !/^image\//i.test(res.headers.get('content-type') || '')) throw new Error(`cover not an image (${res.status})`);
       src = path.join(tmpRoot, `cover-${dramaId}`); fs.mkdirSync(tmpRoot, { recursive: true });
       await pipeline(Readable.fromWeb(res.body), fs.createWriteStream(src));
@@ -225,7 +276,7 @@ export function createImporter({ db, mediaDir, dataDir, log = console.log }) {
     return subs;
   }
 
-  async function importEpisode({ adapter, ctx, dramaId, ep, jobId, auth }) {
+  async function importEpisode({ adapter, ctx, dramaId, ep, jobId, auth, usedHashes }) {
     const stream = await adapter.resolveStream(ctx, ep);
     const tmp = path.join(tmpRoot, jobId); fs.mkdirSync(tmp, { recursive: true });
     const num = String(ep.number).padStart(3, '0');
@@ -243,17 +294,30 @@ export function createImporter({ db, mediaDir, dataDir, log = console.log }) {
       await pipeline(Readable.fromWeb(res.body), limiter, fs.createWriteStream(src));
     }
     const info = await probe(src); // rejects non-video / empty files
+    if (stream.fromSeries && (!info.audio || Math.abs(info.duration - stream.duration) > 0.15)) {
+      throw new ApiError(422, 'EPISODE_MISMATCH', 'İndirilen dosyanın sesi veya süresi oynatıcıyla eşleşmedi.');
+    }
+    let sha256;
+    if (stream.fromSeries) {
+      if ((await fs.promises.stat(src)).size > MAX_BYTES) throw new ApiError(422, 'TOO_LARGE', 'Video boyut sınırını aşıyor.');
+      const digest = createHash('sha256');
+      for await (const chunk of fs.createReadStream(src)) digest.update(chunk);
+      sha256 = digest.digest('hex');
+      if (usedHashes.has(sha256)) throw new ApiError(422, 'DUPLICATE_EPISODE', 'Bu dosya, dizideki başka bir bölümle birebir aynı.');
+    }
     const rel = `library/${dramaId}/e${num}.mp4`; const dest = path.join(mediaDir, rel);
     await makePlayableMp4(src, dest, info);
+    if (stream.fromSeries) await fs.promises.rm(src, { force: true });
     const thumbRel = `library/${dramaId}/e${num}.jpg`;
     await thumbnail(dest, path.join(mediaDir, thumbRel), Math.min(1, info.duration / 10)).catch(() => {});
-    const subs = stream.kind === 'file' ? await scanSubs(stream.path, dramaId, num, jobId) : [];
+    const subs = stream.kind === 'file' && !stream.fromSeries ? await scanSubs(stream.path, dramaId, num, jobId) : [];
     const id = `${dramaId}_e${ep.number}`;
     db.prepare(`INSERT INTO episodes(id,drama_id,num,season,title,video,kind,duration_sec,thumb,published,source_ref,subtitles)
-      VALUES(?,?,?,?,?,?,?,?,?,1,?,?) ON CONFLICT(id) DO UPDATE SET subtitles=excluded.subtitles,video=excluded.video,duration_sec=excluded.duration_sec,thumb=excluded.thumb,title=excluded.title`)
-      .run(id, dramaId, ep.number, ep.season || 1, ep.title || `Episode ${ep.number}`, rel, 'mp4', Math.round(info.duration), fs.existsSync(path.join(mediaDir, thumbRel)) ? thumbRel : '', String(ep.ref).slice(0, 500), JSON.stringify(subs));
+      VALUES(?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET subtitles=excluded.subtitles,video=excluded.video,duration_sec=excluded.duration_sec,thumb=excluded.thumb,title=excluded.title`)
+      .run(id, dramaId, ep.number, ep.season || 1, ep.title || `Episode ${ep.number}`, rel, 'mp4', Math.round(info.duration), fs.existsSync(path.join(mediaDir, thumbRel)) ? thumbRel : '', stream.fromSeries ? 0 : 1, String(ep.ref).slice(0, 500), JSON.stringify(subs));
     void auth;
+    return { sha256 };
   }
 
-  return { submit, list, get, retry, remove, resumeOnStartup, kick };
+  return { submit, submitSeries, list, get, retry, remove, resumeOnStartup, kick };
 }

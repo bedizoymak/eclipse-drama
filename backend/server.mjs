@@ -7,6 +7,8 @@ import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import { ApiError, json, normalizeUrl, now, rid, sha } from './lib/util.mjs';
 import { createImporter } from './lib/importer.mjs';
+import { createSeriesWorker } from './lib/series-worker.mjs';
+import { isSeriesURL } from './lib/series.mjs';
 import { createLlm, llmConfig, describeConfig } from './lib/llm.mjs';
 import { createSubPipeline } from './lib/subpipeline.mjs';
 import { ADAPTERS } from './lib/adapters.mjs';
@@ -53,7 +55,8 @@ CREATE TABLE IF NOT EXISTS import_jobs(id TEXT PRIMARY KEY,url TEXT,norm_url TEX
 `);
 
 try { db.exec("ALTER TABLE episodes ADD COLUMN subtitles TEXT DEFAULT '[]'"); } catch { /* already migrated */ }
-const importer = createImporter({ db, mediaDir: MEDIA_DIR, dataDir: DATA_DIR });
+const seriesWorker = process.env.SERIES_WORKER_TOKEN ? createSeriesWorker(process.env.SERIES_WORKER_TOKEN) : null;
+const importer = createImporter({ db, mediaDir: MEDIA_DIR, dataDir: DATA_DIR, seriesWorker });
 const llm = createLlm({ db, config: llmConfig() });
 const subPipe = createSubPipeline({ db, mediaDir: MEDIA_DIR, llm });
 
@@ -146,11 +149,16 @@ route('POST', '/dramas/([^/]+)/subtitle-ai', (req, ctx, id) => {
   dramaExists(id); const b = ctx.body || {};
   const nums = Array.isArray(b.episodes) ? b.episodes.map(Number).filter(Number.isInteger) : null;
   const from = ['transcribe', 'correct', 'translate', 'review'].includes(b.from) ? b.from : null;
-  const q = subPipe.enqueue(id, nums, { from, overwriteOk: b.overwriteOk === true, model: typeof b.model === 'string' ? b.model : null });
+  const q = subPipe.enqueue(id, nums, { from, overwriteOk: b.overwriteOk === true, model: typeof b.model === 'string' ? b.model : null, priority: typeof b.priority === 'boolean' ? b.priority : null, manual: typeof b.manual === 'boolean' ? b.manual : null });
   return ok({ queued: [...q], busy: q.busy || [] });
 });
 route('GET', '/dramas/([^/]+)/subtitle-ai', (req, ctx, id) => { dramaExists(id); return ok({ episodes: subPipe.status(id), usage: llm.usageSummary(id, String(ctx.url.searchParams.get('since') || '')) }); });
 route('GET', '/dramas/([^/]+)/episodes/([0-9]+)/subtitle-ai', (req, ctx, id, num) => { dramaExists(id); return ok({ segments: subPipe.segments(id, Number(num)), memory: subPipe.memory(id, Number(num)) }); });
+route('POST', '/dramas/([^/]+)/episodes/([0-9]+)/subtitle-ai/import', (req, ctx, id, num) => {
+  dramaExists(id); const b = ctx.body || {};
+  try { return ok({ result: subPipe.importExternal(id, Number(num), { corrected: b.corrected, translated: b.translated, model: typeof b.model === 'string' ? b.model.slice(0, 80) : 'external' }) }); }
+  catch (e) { throw new ApiError(409, 'APP_INVALID_REQUEST', e.message); }
+});
 route('POST', '/dramas/([^/]+)/episodes/([0-9]+)/subtitle-ai/approve', (req, ctx, id, num) => {
   dramaExists(id);
   try { return ok({ result: subPipe.approve(id, Number(num)) }); } catch (e) { throw new ApiError(409, 'APP_INVALID_REQUEST', e.message); }
@@ -205,7 +213,30 @@ route('PUT', '/history', (req, ctx) => {
 });
 
 // ---- imports
+if (seriesWorker) {
+  route('POST', '/series-worker/claim', (req) => ok({ task: seriesWorker.claim(req) }), { open: true });
+  route('POST', '/series-worker/([^/]+)/video', async (req, ctx, id) => {
+    await seriesWorker.receive(req, id);
+    return ok({});
+  }, { open: true, raw: true });
+  route('POST', '/series-worker/([^/]+)/catalog', async (req, ctx, id) => {
+    await seriesWorker.receiveCatalog(req, id);
+    return ok({});
+  }, { open: true, raw: true });
+  route('POST', '/series-worker/([^/]+)/fail', (req, ctx, id) => {
+    seriesWorker.fail(req, id, ctx.body.code);
+    return ok({});
+  }, { open: true });
+}
+route('POST', '/series-imports', async (req, ctx) => {
+  const result = await importer.submitSeries({ url: ctx.body.url, rightsConfirmed: ctx.body.rightsConfirmed === true });
+  return ok(result, 202);
+});
 route('POST', '/imports', async (req, ctx) => {
+  if (isSeriesURL(ctx.body.url)) {
+    const result = await importer.submitSeries({ url: ctx.body.url, rightsConfirmed: ctx.body.rightsConfirmed === true });
+    return ok(result, 202);
+  }
   const r = await importer.submit({ url: ctx.body.url, rightsConfirmed: ctx.body.rightsConfirmed === true, rightsNote: String(ctx.body.rightsNote || '').slice(0, 500), onDuplicate: ['skip', 'merge'].includes(ctx.body.onDuplicate) ? ctx.body.onDuplicate : null });
   return r.skipped ? ok({ skipped: true, dramaId: r.dramaId }) : ok({ job: r.job }, 202);
 });

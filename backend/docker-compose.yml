@@ -8,6 +8,7 @@ services:
     environment:
       PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-http://localhost:8080}
       ACCESS_PASSWORD: ${ACCESS_PASSWORD:?set ACCESS_PASSWORD in .env}
+      SERIES_WORKER_TOKEN: ${SERIES_WORKER_TOKEN:-}
       # AI subtitle pipeline. Provider is pluggable: "openai" = any OpenAI-compatible chat endpoint (Ollama, OpenAI,
       # OpenRouter, vLLM, ...), "anthropic" = Anthropic Messages API. Keys come from .env, never from git.
       STT_URL: http://eclipse-stt:8000
@@ -30,12 +31,12 @@ services:
     restart: unless-stopped
     environment:
       MEDIA_DIR: /data/media
-      CPU_THREADS: "2"
+      CPU_THREADS: "4"
       WHISPER_MODEL: ${WHISPER_MODEL:-small}
     volumes:
       - eclipse-data:/data:ro
       - stt-models:/models
-    cpus: 2
+    cpus: 4
     mem_limit: 5g
     networks: [eclipse]
   # Local LLM server (Ollama) used when LLM_BASE_URL points at it. Capped; not published to the host.

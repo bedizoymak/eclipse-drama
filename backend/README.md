@@ -1,8 +1,9 @@
 # Eclipse Drama backend (private, single user)
 
-Zero npm dependencies. Requires Node >= 22.5 (built-in `node:sqlite`) and `ffmpeg`/`ffprobe`.
+Requires Node >= 22.5 (built-in `node:sqlite`) and `ffmpeg`/`ffprobe`.
 
-    node server.mjs          # first run prints where the generated ACCESS_PASSWORD is stored (data/secrets.json)
+    npm ci
+    npm start                # first run prints where the generated ACCESS_PASSWORD is stored (data/secrets.json)
     node --test test/        # end-to-end tests (spawns the server, real ffmpeg)
 
 * **Auth**: one password -> `POST /auth/login` -> bearer token (1 year). Media/poster URLs are short-lived HMAC-signed links.
@@ -11,7 +12,27 @@ Zero npm dependencies. Requires Node >= 22.5 (built-in `node:sqlite`) and `ffmpe
   per-episode retry with exponential backoff, manual "retry failed", duplicate detection (normalized URL, source id, title + episode count; `skip`/`merge`).
   Every episode is normalized to a streamable H.264/AAC `.mp4` (+faststart, stream-copied when already compatible) with thumbnail and duration.
 
-## Authorization gate (not optional)
+## Server series queue
+
+**Bağlantıdan dizi ekle** uses the authenticated `POST /series-imports` endpoint with
+`{ "url": "...", "rightsConfirmed": true }`. It accepts series catalog pages from
+Mini Dizi İzle and Shortizle for content you have rights to download and publish.
+It discovers ordered episode links, uses each page’s regular player, matches the
+active source in FetchV, verifies audio and duration, and publishes after all
+episodes are ready. It stops on DRM or blocked playback and backs off on rate limits.
+
+On the Windows server run `npx playwright install chromium` once and set
+`SERIES_FETCHV_DIR` to the installed FetchV 4.0.4 directory. A backend running
+directly on Windows can execute the browser worker in the logged-in desktop session.
+For a separate backend, set a dedicated random `SERIES_WORKER_TOKEN` on both hosts,
+set `ECLIPSE_SERIES_SERVER` to the HTTPS address in the Windows `.worker.env`, and
+run `npm run series-worker` on Windows. The worker opens its own temporary browser
+profile, pulls one leased episode at a time and transfers at most 90 MiB per file.
+No inbound Windows port or admin password is required. Secrets and the FetchV
+package stay outside git. The default Docker stack can still serve and import local
+files; the browser runs separately on Windows.
+
+## Authorization gate for the legacy imports API
 Only content you are entitled to use is imported. Adapters (`lib/adapters.mjs`):
 
 | adapter | accepts | authorization |

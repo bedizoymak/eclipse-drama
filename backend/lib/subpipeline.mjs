@@ -169,7 +169,9 @@ export function buildVtt(rows) {
   let prevEnd = 0;
   rows.forEach((r, i) => {
     const start = Math.max(r.start, prevEnd);
-    let end = Math.max(r.end, start + 0.7);
+    // Whisper's word-tight spans can be very short: keep the cue on screen long enough to read (about 15 chars/s, 0.7-4 s), without touching the next cue
+    const need = Math.min(4, Math.max(0.7, clean(r.text).replace(/\s/g, '').length / 15));
+    let end = Math.max(r.end, start + need);
     const next = rows[i + 1];
     if (next && end > next.start) end = Math.max(start + 0.3, next.start - 0.02);
     prevEnd = end;
@@ -203,7 +205,8 @@ export function checkLine(en, tr, seconds, names = []) {
   if (digits(E).some((d) => !trValues.has(d))) blocking.push('number');
   const Tl = T.toLowerCase(), El = E.toLowerCase();
   for (const nm of names) { const k = nm.toLowerCase(); if (k.length >= 3 && El.includes(k) && !Tl.includes(k)) { blocking.push('name'); break; } }
-  if (/[\u4e00-\u9fff]/.test(T) || (Tl === El && E.split(' ').length > 3)) blocking.push('untranslated');
+  const laugh = /^(?:(?:ha|he|hi|ah|oh|hm+|mm+)[ !.,?-]*)+$/i.test(E); // laughter/interjections are legitimately identical in both languages
+  if (/[\u4e00-\u9fff]/.test(T) || (!laugh && Tl === El && E.split(' ').length > 3)) blocking.push('untranslated');
   const cps = T.replace(/\s/g, '').length / Math.max(0.3, seconds || 0.3);
   if (cps > 21) all.push('timing'); if (cps > 26) blocking.push('timing');
   return { all: [...new Set([...all, ...blocking])], blocking: [...new Set(blocking)], cps };
@@ -224,7 +227,7 @@ CREATE TABLE IF NOT EXISTS sp_translated(drama_id TEXT, ep_num INTEGER, seq INTE
 CREATE TABLE IF NOT EXISTS sp_final(drama_id TEXT, ep_num INTEGER, seq INTEGER, start REAL, end REAL, text_tr TEXT, verdict TEXT, issues TEXT, note TEXT, model TEXT, approved INTEGER DEFAULT 0, created TEXT, PRIMARY KEY(drama_id, ep_num, seq));
 CREATE TABLE IF NOT EXISTS sp_memory(drama_id TEXT, after_ep INTEGER, data TEXT, created TEXT, PRIMARY KEY(drama_id, after_ep));
 CREATE TABLE IF NOT EXISTS sp_episode(drama_id TEXT, ep_num INTEGER, stage TEXT, status TEXT, error TEXT, run_id INTEGER, stale INTEGER DEFAULT 0, overwrite_ok INTEGER DEFAULT 0,
-  llm_model TEXT, stt_ms INTEGER DEFAULT 0, tokens_in INTEGER DEFAULT 0, tokens_out INTEGER DEFAULT 0, ai_ms INTEGER DEFAULT 0, stats TEXT DEFAULT '{}', created TEXT, updated TEXT, PRIMARY KEY(drama_id, ep_num));
+  llm_model TEXT, priority INTEGER DEFAULT 0, manual INTEGER DEFAULT 0, stt_ms INTEGER DEFAULT 0, tokens_in INTEGER DEFAULT 0, tokens_out INTEGER DEFAULT 0, ai_ms INTEGER DEFAULT 0, stats TEXT DEFAULT '{}', created TEXT, updated TEXT, PRIMARY KEY(drama_id, ep_num));
 CREATE VIRTUAL TABLE IF NOT EXISTS sp_fts USING fts5(text, drama_id UNINDEXED, ep_num UNINDEXED, seq UNINDEXED);
 `);
 
@@ -256,7 +259,7 @@ CREATE VIRTUAL TABLE IF NOT EXISTS sp_fts USING fts5(text, drama_id UNINDEXED, e
 
   /** LLM call context: usage attribution + optional per-job model override (set via the API for A/B tests). */
   const cx = (d, n) => ({ dramaId: d, epNum: n, model: getEp(d, n)?.llm_model || undefined });
-  try { db.exec('ALTER TABLE sp_episode ADD COLUMN llm_model TEXT'); } catch { /* already present */ }
+  for (const col of ['llm_model TEXT', 'priority INTEGER DEFAULT 0', 'manual INTEGER DEFAULT 0']) { try { db.exec(`ALTER TABLE sp_episode ADD COLUMN ${col}`); } catch { /* already present */ } }
   const getEp = (d, n) => db.prepare('SELECT * FROM sp_episode WHERE drama_id=? AND ep_num=?').get(d, n);
   const setEp = (d, n, patch) => {
     const keys = Object.keys(patch); if (!keys.length) return;
@@ -471,11 +474,13 @@ CREATE VIRTUAL TABLE IF NOT EXISTS sp_fts USING fts5(text, drama_id UNINDEXED, e
   async function processEpisode(d, n) {
     const ep = db.prepare('SELECT * FROM episodes WHERE drama_id=? AND num=? AND video!=\'\'').get(d, n);
     if (!ep) throw new Error('episode video not found');
-    const before = memAfter(d, n - 1);
+    let state0 = getEp(d, n);
+    const before = memAfter(d, n - 1) || (state0.manual ? emptyMemory() : null);
     if (!before) throw new Error(`series memory after episode ${n - 1} is missing`);
     let state = getEp(d, n);
     let runId = state.run_id;
     if (!runId || !db.prepare('SELECT 1 FROM sp_raw WHERE run_id=?').get(runId)) { mark(d, n, 'transcribe'); runId = await stageTranscribe(d, n, ep, before); }
+    if (getEp(d, n).manual) { setEp(d, n, { stage: 'raw ready', status: 'awaiting_external', error: null }); return; } // external editor mode: corrected/translated text is imported via importExternal()
     mark(d, n, 'correct'); await stageCorrect(d, n, ep, before, runId);
     mark(d, n, 'memory'); await stageMemory(d, n, before);
     const after = memAfter(d, n);
@@ -492,7 +497,7 @@ CREATE VIRTUAL TABLE IF NOT EXISTS sp_fts USING fts5(text, drama_id UNINDEXED, e
   // ---- queue
   let running = false;
   function runnable(row) {
-    if (row.ep_num <= 1) return true;
+    if (row.ep_num <= 1 || row.manual) return true;
     const prev = getEp(row.drama_id, row.ep_num - 1);
     if (prev) return ['done', 'needs_approval'].includes(prev.status);
     return Boolean(memAfter(row.drama_id, row.ep_num - 1));
@@ -501,7 +506,7 @@ CREATE VIRTUAL TABLE IF NOT EXISTS sp_fts USING fts5(text, drama_id UNINDEXED, e
     if (running) return; running = true;
     try {
       for (;;) {
-        const row = db.prepare("SELECT * FROM sp_episode WHERE status IN ('queued','running') ORDER BY drama_id, ep_num").all().find(runnable);
+        const row = db.prepare("SELECT * FROM sp_episode WHERE status IN ('queued','running') ORDER BY priority DESC, drama_id, ep_num").all().find(runnable);
         if (!row) break;
         setEp(row.drama_id, row.ep_num, { status: 'running', error: null });
         try { await processEpisode(row.drama_id, row.ep_num); }
@@ -522,10 +527,10 @@ CREATE VIRTUAL TABLE IF NOT EXISTS sp_fts USING fts5(text, drama_id UNINDEXED, e
   }
 
   /** enqueue(drama, nums|null, {from, overwriteOk}) - always includes earlier episodes that have no memory snapshot yet. */
-  function enqueue(dramaId, nums, { from = null, overwriteOk = false, model = null } = {}) {
+  function enqueue(dramaId, nums, { from = null, overwriteOk = false, model = null, priority = null, manual = null } = {}) {
     const eps = db.prepare("SELECT num FROM episodes WHERE drama_id=? AND video!='' ORDER BY num").all(dramaId).map((e) => e.num);
     let want = nums ? eps.filter((x) => nums.includes(x)) : eps.filter((x) => { const r = getEp(dramaId, x); return !r || !['done', 'needs_approval'].includes(r.status); });
-    for (const x of [...want]) for (const e of eps) if (e < x && !memAfter(dramaId, e) && !want.includes(e) && !(getEp(dramaId, e) && ['done', 'needs_approval'].includes(getEp(dramaId, e).status))) want.push(e);
+    if (!manual) for (const x of [...want]) for (const e of eps) if (e < x && !memAfter(dramaId, e) && !want.includes(e) && !(getEp(dramaId, e) && ['done', 'needs_approval'].includes(getEp(dramaId, e).status))) want.push(e);
     want = [...new Set(want)].sort((a, b) => a - b);
     // an episode that is being processed right now must not be reset underneath the running job
     const busy = want.filter((x) => getEp(dramaId, x)?.status === 'running');
@@ -538,12 +543,51 @@ CREATE VIRTUAL TABLE IF NOT EXISTS sp_fts USING fts5(text, drama_id UNINDEXED, e
         setEp(dramaId, x, { status: 'queued', error: null, stage: 'queued', tokens_in: from ? 0 : row.tokens_in, tokens_out: from ? 0 : row.tokens_out, ai_ms: from ? 0 : row.ai_ms });
       }
       if (overwriteOk && nums && nums.includes(x)) setEp(dramaId, x, { overwrite_ok: 1 });
+      if (manual !== null) setEp(dramaId, x, { manual: manual ? 1 : 0 });
+      if (priority !== null) setEp(dramaId, x, { priority: priority ? 1 : 0 }); // priority drama jumps ahead of other queued dramas (never preempts the running episode)
       if (model !== null && nums && nums.includes(x)) setEp(dramaId, x, { llm_model: String(model).slice(0, 120) || null }); // '' clears the override
       setEp(dramaId, x, { stale: 0 });
     }
     kick();
     want.busy = busy; // episodes skipped because a job is running on them
     return want;
+  }
+
+  /** External editor mode: corrected English + Turkish written by someone/something outside the built-in LLM stages (e.g. a chat assistant or a human).
+   *  Stored in the same separate tables, checked by the same deterministic QC, published with the same protections. */
+  function importExternal(d, n, { corrected = [], translated = [], model = 'external' } = {}) {
+    const st = getEp(d, n); if (!st?.run_id) throw new Error('no raw transcript for this episode yet');
+    const raw = rawRows(st.run_id);
+    const en = new Map(corrected.map((x) => [Number(x.seq), clean(x.text_en ?? x.text)]));
+    const tr = new Map(translated.map((x) => [Number(x.seq), clean(x.tr ?? x.text_tr)]));
+    // corrected English may list only the lines that changed: the rest keeps the raw Whisper text
+    for (const r of raw) if (!en.has(r.seq)) en.set(r.seq, clean(r.text_en_raw || r.text_orig));
+    const missing = raw.filter((r) => !tr.has(r.seq)).map((r) => r.seq);
+    if (missing.length) throw new Error(`missing lines for seq: ${missing.slice(0, 20).join(', ')}`);
+    const names = (memAfter(d, n - 1) || emptyMemory()).characters.flatMap((c) => [c.name, ...(c.aliases || [])]);
+    db.exec('BEGIN');
+    try {
+      for (const t of ['sp_corrected', 'sp_translated', 'sp_final']) db.prepare(`DELETE FROM ${t} WHERE drama_id=? AND ep_num=?`).run(d, n);
+      db.prepare('DELETE FROM sp_fts WHERE drama_id=? AND ep_num=?').run(d, n);
+      const iC = db.prepare('INSERT INTO sp_corrected(drama_id,ep_num,seq,run_id,text_en,changed,confidence,note,recheck,rechecked,model,created) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)');
+      const iT = db.prepare('INSERT INTO sp_translated(drama_id,ep_num,seq,text_tr,model,created) VALUES(?,?,?,?,?,?)');
+      const iF = db.prepare('INSERT INTO sp_final(drama_id,ep_num,seq,start,end,text_tr,verdict,issues,note,model,approved,created) VALUES(?,?,?,?,?,?,?,?,?,?,0,?)');
+      const fts = db.prepare('INSERT INTO sp_fts(text,drama_id,ep_num,seq) VALUES(?,?,?,?)');
+      for (const r of raw) {
+        const e = en.get(r.seq), t = stripNotes(tr.get(r.seq)).text;
+        iC.run(d, n, r.seq, st.run_id, e, normNoise(e) !== normNoise(r.text_en_raw) ? 1 : 0, 'high', '', null, 0, model, now());
+        iT.run(d, n, r.seq, t, model, now());
+        const det = t ? checkLine(e, t, r.end - r.start, names) : { all: [], blocking: [] };
+        iF.run(d, n, r.seq, r.start, r.end, t, det.blocking.length ? 'flagged' : 'ok', JSON.stringify(det.all), det.blocking.length ? `unresolved: ${det.blocking.join(', ')}` : '', model, now());
+        if (e) fts.run(e, d, n, r.seq);
+      }
+      db.exec('COMMIT');
+    } catch (err) { db.exec('ROLLBACK'); throw err; }
+    const res = publish(d, n, { force: Boolean(getEp(d, n).overwrite_ok) });
+    const f = db.prepare('SELECT verdict, COUNT(*) c FROM sp_final WHERE drama_id=? AND ep_num=? GROUP BY verdict').all(d, n);
+    setEp(d, n, { stage: res === 'published' ? 'published' : 'awaiting approval', status: res === 'published' ? 'done' : 'needs_approval', error: null, llm_model: model,
+      stats: JSON.stringify({ segments: raw.length, corrected: db.prepare('SELECT SUM(changed) c FROM sp_corrected WHERE drama_id=? AND ep_num=?').get(d, n).c, rechecked: 0, lowConfidence: 0, verdicts: Object.fromEntries(f.map((x) => [x.verdict, x.c])), external: true }) });
+    return res;
   }
 
   /** Explicit approval: attach the finished AI subtitle even over a manually uploaded one (the manual file is backed up). */
@@ -578,5 +622,5 @@ CREATE VIRTUAL TABLE IF NOT EXISTS sp_fts USING fts5(text, drama_id UNINDEXED, e
 
   function resumeOnStartup() { db.prepare("UPDATE sp_episode SET status='queued' WHERE status='running'").run(); kick(); }
 
-  return { enqueue, approve, status, segments, kick, resumeOnStartup, memory: (d, n) => memAfter(d, n), publish, config: { windows: W, maxRecheck: MAX_RECHECK, whisperModel: whisperModel() } };
+  return { enqueue, importExternal, approve, status, segments, kick, resumeOnStartup, memory: (d, n) => memAfter(d, n), publish, config: { windows: W, maxRecheck: MAX_RECHECK, whisperModel: whisperModel() } };
 }

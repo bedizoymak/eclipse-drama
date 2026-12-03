@@ -24,7 +24,7 @@ const waitDone = async (nums, ms = 8000) => {
   const t0 = Date.now();
   for (;;) {
     const st = pipe.status(D).filter((e) => nums.includes(e.num));
-    if (st.every((e) => ['done', 'failed', 'needs_approval'].includes(e.status))) return st;
+    if (st.every((e) => ['done', 'failed', 'needs_approval', 'awaiting_external'].includes(e.status))) return st;
     if (Date.now() - t0 > ms) throw new Error(`timeout: ${JSON.stringify(st.map((e) => [e.num, e.status, e.stage]))}`);
     await new Promise((r) => setTimeout(r, 25));
   }
@@ -270,4 +270,48 @@ test('memory only keeps proper names (not endearments, titles or descriptions) a
   assert.deepEqual(m.characters.map((c) => c.name), ['Leo']);
   assert.deepEqual(checkLine('I need 10,000 in three months and 2,000,000 later.', 'Üç ayda 10 bin, sonra 2 milyon lazım.', 6).blocking, []);
   assert.ok(checkLine('I need 10,000 in three months.', 'Üç ayda 20 bin lazım.', 4).blocking.includes('number'));
+});
+
+test('a priority drama jumps ahead of other queued dramas (but not ahead of the episode already running)', async () => {
+  db.prepare("INSERT INTO dramas VALUES(?,?)").run('d2', 'Second');
+  db.prepare('INSERT INTO episodes(id,drama_id,num,video) VALUES(?,?,?,?)').run('d2_e1', 'd2', 1, 'library/d2/e001.mp4'); fs.mkdirSync(path.join(tmp, 'library', 'd2'), { recursive: true });
+  pipe.enqueue(D, [1, 2]);
+  pipe.enqueue('d2', [1], { priority: true });
+  const t0 = Date.now(); while (Date.now() - t0 < 8000 && !(pipe.status('d2')[0]?.status === 'done' && pipe.status(D).every((e) => e.status === 'done'))) await new Promise((r) => setTimeout(r, 25));
+  const order = stt.calls.transcribe.map((c) => c.file.replace('library/', '').replace('.mp4', ''));
+  assert.deepEqual(order, ['d1/e001', 'd2/e001', 'd1/e002'], 'priority episode runs before the remaining normal ones');
+});
+
+test('external editor mode: Whisper only, then corrected English + Turkish are imported, QC-checked and published', async () => {
+  pipe.enqueue(D, [2, 1], { manual: true });
+  const st = await waitDone([1, 2]);
+  assert.deepEqual(st.map((e) => e.status), ['awaiting_external', 'awaiting_external'] .map((x) => x), JSON.stringify(st));
+  assert.equal(fakeLlm.calls.length, 0, 'no built-in LLM stage ran');
+  assert.equal(db.prepare('SELECT COUNT(*) c FROM sp_raw WHERE ep_num=2').get().c, 2, 'raw Whisper output stored');
+  assert.throws(() => pipe.importExternal(D, 2, { corrected: [{ seq: 1, text_en: 'a' }], translated: [{ seq: 1, tr: 'b' }] }), /missing lines for seq: 2/);
+  // corrected may be partial: unlisted lines keep the raw text
+  pipe.importExternal(D, 2, { translated: [{ seq: 1, tr: 'x' }, { seq: 2, tr: 'y' }], corrected: [{ seq: 1, text_en: 'Leo is back.' }] });
+  assert.equal(db.prepare('SELECT text_en FROM sp_corrected WHERE ep_num=2 AND seq=2').get().text_en, 'The Lord system is awake', 'raw kept for unlisted line');
+  const res = pipe.importExternal(D, 2, { model: 'chat-assistant',
+    corrected: [{ seq: 1, text_en: 'Leo is back in the capital.' }, { seq: 2, text_en: 'The Lord system is awake.' }],
+    translated: [{ seq: 1, tr: 'Leo başkente döndü.' }, { seq: 2, tr: 'Lord sistemi uyandı.' }] });
+  assert.equal(res, 'published');
+  const sub = JSON.parse(db.prepare('SELECT subtitles FROM episodes WHERE drama_id=? AND num=2').get(D).subtitles).find((x) => x.lang === 'tr');
+  assert.ok(sub.ai); assert.match(fs.readFileSync(path.join(tmp, sub.file), 'utf8'), /Leo başkente döndü./);
+  assert.equal(db.prepare('SELECT model FROM sp_final WHERE ep_num=2 AND seq=1').get().model, 'chat-assistant');
+  assert.match(db.prepare('SELECT text_en_raw FROM sp_raw WHERE ep_num=2 AND seq=1').get().text_en_raw, /Lio/, 'raw untouched');
+  assert.equal(pipe.status(D).find((e) => e.num === 2).status, 'done');
+  assert.equal(pipe.status(D).find((e) => e.num === 1).status, 'awaiting_external');
+  // QC still applies to imported text (a lost number is flagged)
+  db.prepare('UPDATE sp_raw SET text_en_raw=? WHERE ep_num=1 AND seq=1').run('We need 10,000 people.');
+  pipe.importExternal(D, 1, { corrected: [{ seq: 1, text_en: 'We need 10,000 people.' }, { seq: 2, text_en: 'Ok.' }, { seq: 3, text_en: 'Go.' }], translated: [{ seq: 1, tr: 'İnsan lazım.' }, { seq: 2, tr: 'Tamam.' }, { seq: 3, tr: 'Git.' }] });
+  const f = db.prepare('SELECT verdict, note FROM sp_final WHERE ep_num=1 AND seq=1').get(); assert.equal(f.verdict, 'flagged'); assert.match(f.note, /number/);
+});
+
+test('short Whisper spans stay on screen long enough to read (without overlapping the next cue); laughter is not "untranslated"', () => {
+  const vtt = buildVtt([{ start: 1, end: 1.3, text: 'Hoş geldiniz, efendim.' }, { start: 6, end: 6.2, text: 'Ha ha ha ha!' }]);
+  assert.match(vtt, /00:00:01\.000 --> 00:00:02\.33/, 'about 1.33 s for 20 characters: ' + vtt);
+  const tight = buildVtt([{ start: 1, end: 1.3, text: 'Uzun bir cümle burada okunmak için süre ister.' }, { start: 1.6, end: 3, text: 'Sonraki.' }]);
+  assert.match(tight, /00:00:01\.000 --> 00:00:01\.58/, 'clamped before the next cue: ' + tight);
+  assert.deepEqual(checkLine('Ha ha ha ha!', 'Ha ha ha ha!', 1.5).blocking, []);
 });

@@ -107,6 +107,18 @@ test('folder import: natural ordering, transcode of non-h264, cover/thumbnails, 
   assert.equal((await fetch(`${BASE}/media/library/../data/secrets.json`)).status, 403, 'unsigned/traversal');
 });
 
+test('series box uses an authenticated endpoint and rejects unsupported and unconfirmed sources', async () => {
+  const form = await (await fetch(BASE + '/admin')).text();
+  assert.match(form, /api\('POST','\/series-imports'/);
+  assert.doesNotMatch(form, /function addUrl\(/);
+  assert.equal((await api('POST', '/series-imports', { url: 'https://shortizle.com/icerik/bir-dizi/', rightsConfirmed: true }, null)).status, 401);
+  assert.equal((await api('POST', '/series-imports', { url: 'http://127.0.0.1:8080/', rightsConfirmed: true })).body.error.code, 'UNSUPPORTED_SERIES_URL');
+  assert.equal((await api('POST', '/series-imports', { url: 'https://minidiziizle.com/icerik/bir-dizi/' })).body.error.code, 'NEEDS_RIGHTS_CONFIRMATION');
+  const ios = await api('POST', '/imports', { url: 'https://minidiziizle.com/icerik/bir-dizi/' });
+  assert.equal(ios.status, 422);
+  assert.equal(ios.body.error.code, 'NEEDS_RIGHTS_CONFIRMATION');
+});
+
 test('duplicates: same URL -> 409 DUPLICATE; skip returns existing; merge allowed', async () => {
   const dup = await api('POST', '/imports', { url: 'folder:my series/' });
   assert.equal(dup.status, 409); assert.equal(dup.body.error.code, 'DUPLICATE'); assert.ok(dup.body.error.existingDramaId);
