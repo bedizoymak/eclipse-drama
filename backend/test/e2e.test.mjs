@@ -15,8 +15,7 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'eclipse-e2e-'));
 const PORT = 18080 + Math.floor(Math.random() * 500);
 const FIX = 19080 + Math.floor(Math.random() * 500);
 const BASE = `http://localhost:${PORT}`;
-const STT_PORT = PORT + 600;
-let sttServer; const sttCalls = [];
+
 const PASSWORD = 'test-password-123';
 let server, fixture, token;
 
@@ -70,18 +69,12 @@ before(async () => {
     res.writeHead(404); res.end();
   }).listen(FIX);
 
-  // stand-in for the Whisper/Argos worker
-  sttServer = http.createServer((req, res) => { let b = ''; req.on('data', (c) => (b += c)); req.on('end', () => {
-    const f = JSON.parse(b || '{}').file; sttCalls.push(f); res.setHeader('content-type', 'application/json');
-    if (/e002/.test(f)) { res.statusCode = 500; return res.end(JSON.stringify({ error: 'boom' })); }
-    res.end(JSON.stringify({ language: 'zh', cues: 1, vtt: 'WEBVTT' + String.fromCharCode(10, 10) + '00:00:00.000 --> 00:00:01.000' + String.fromCharCode(10) + 'Otomatik ceviri' + String.fromCharCode(10) }));
-  }); }).listen(STT_PORT);
   server = spawn(process.execPath, ['server.mjs'], { cwd: root, env: { ...process.env, PORT: String(PORT), DATA_DIR: path.join(tmp, 'data'), MEDIA_DIR: path.join(tmp, 'media'), INBOX_DIR: inbox, ACCESS_PASSWORD: PASSWORD,
-    STT_URL: `http://127.0.0.1:${STT_PORT}`, IMPORT_ALLOW_LOCAL: '1', IMPORT_BACKOFF_MS: '50' }, stdio: ['ignore', 'pipe', 'pipe'] });
+    IMPORT_ALLOW_LOCAL: '1', IMPORT_BACKOFF_MS: '50' }, stdio: ['ignore', 'pipe', 'pipe'] });
   for (let i = 0; i < 50; i++) { try { if ((await fetch(`${BASE}/health`)).ok) break; } catch { /* starting */ } await new Promise((r) => setTimeout(r, 200)); }
 });
 after(async () => {
-  server?.kill(); fixture?.close(); sttServer?.close();
+  server?.kill(); fixture?.close();
   await new Promise((r) => setTimeout(r, 800));
   try { fs.rmSync(tmp, { recursive: true, force: true }); } catch { /* Windows may keep sqlite handles briefly; temp dir is disposable */ }
 });
@@ -251,23 +244,4 @@ test('scrambled/empty subtitle files are not attached', async () => {
   fs.writeFileSync(path.join(dir, 'Bolum 1.vtt'), Buffer.concat([Buffer.from('WEBVTT' + String.fromCharCode(10, 10)), Buffer.from([0xff, 0xfe, 0x80, 0x00, 0x91, 0xa7, 0x01, 0x02])]));
   const job = await waitJob((await api('POST', '/imports', { url: 'folder:Scrambled' })).body.job.id); assert.equal(job.status, 'done');
   assert.equal((await api('GET', `/dramas/${job.dramaId}`)).body.drama.episodes[0].subtitles.length, 0);
-});
-
-test('auto subtitles: queue sends episodes to the STT worker, attaches Turkish VTT, records failures, never overrides manual', async () => {
-  const d = (await api('GET', '/catalog')).body.items.find((x) => x.title === 'My Series') || (await api('GET', '/catalog')).body.items[0];
-  const before = (await api('GET', `/dramas/${d.dramaId}`)).body.drama.episodes;
-  const q = await api('POST', `/dramas/${d.dramaId}/auto-subtitles`, {});
-  assert.ok(q.body.queued >= 2, 'queued ' + q.body.queued);
-  let jobs; for (let i = 0; i < 50; i++) { jobs = (await api('GET', `/dramas/${d.dramaId}/auto-subtitles`)).body.jobs; if (jobs.length && jobs.every((j) => j.status === 'done' || j.status === 'failed')) break; await new Promise((r) => setTimeout(r, 200)); }
-  const failed = jobs.filter((j) => j.status === 'failed'); const done = jobs.filter((j) => j.status === 'done');
-  assert.equal(failed.length, 1); assert.match(failed[0].error, /boom/); assert.ok(done.length >= 1);
-  const after = (await api('GET', `/dramas/${d.dramaId}`)).body.drama.episodes;
-  const withAuto = after.filter((e) => e.subtitles.some((s) => s.lang === 'tr' && /otomatik/.test(s.label)));
-  assert.equal(withAuto.length, done.length);
-  assert.match(await (await fetch(withAuto[0].subtitles[0].url)).text(), /Otomatik ceviri/);
-  assert.ok(sttCalls.every((f) => f.startsWith('library'+String.fromCharCode(47))), 'only library media is sent');
-  const callsBefore = sttCalls.length;
-  assert.equal((await api('POST', `/dramas/${d.dramaId}/auto-subtitles`, {})).body.queued, failed.length, 'episodes that already have TR are skipped');
-  void before; void callsBefore;
-  assert.equal((await fetch(`${BASE}/dramas/${d.dramaId}/auto-subtitles`, { method: 'POST' })).status, 401);
 });

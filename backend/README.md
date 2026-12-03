@@ -32,3 +32,31 @@ before `generic-page`. Return `{authorized:false}` for anything you cannot posit
 ## Deployment notes
 * Set `PUBLIC_BASE_URL` to the address your phone uses (LAN IP, or a Tailscale/Cloudflare-tunnel hostname). Use HTTPS when exposed beyond your LAN (iOS App Transport Security blocks plain HTTP except local-network exceptions configured in the app).
 * Docker: `ACCESS_PASSWORD=... docker compose up -d`.
+
+## AI subtitle pipeline (context-aware, series level)
+
+`lib/subpipeline.mjs` turns the audio of a series into Turkish subtitles while treating the drama as **one continuous story**:
+
+| stage | what happens | stored in (SQLite) |
+|---|---|---|
+| transcribe | faster-whisper (`stt/`): original language + Whisper's English rendering, word-tight timestamps. Every run is kept. | `sp_runs`, `sp_raw` (immutable) |
+| correct | LLM fixes ASR errors line by line using the series memory, retrieved earlier dialogue (FTS5) and the previous lines. Doubtful lines are **re-decoded from the audio** (`/retranscribe`) and adjudicated. Implausible output falls back to the raw line. | `sp_corrected` (English) |
+| memory | LLM emits *deltas* (characters, relations, speech style, glossary, forms of address, episode summary, rolling "story so far"); they are merged, never replacing earlier facts. A snapshot "after episode N" is stored. | `sp_memory`, `sp_fts` |
+| translate | LLM English → Turkish with memory, fixed Turkish renderings and previous pairs. | `sp_translated` |
+| review | second LLM pass + deterministic QC (numbers, names, length ratio, reading speed, untranslated text); a failing line gets a focused single-line repair, otherwise it is flagged. | `sp_final` |
+| publish | WebVTT with the original timestamps; attached as `TR (AI)`. A manually uploaded Turkish subtitle is **not** overwritten until you press *Onayla* (the manual file is backed up). | `episodes.subtitles` |
+
+Episodes of a drama are processed strictly in order (each starts from the previous memory snapshot). The queue is the `sp_episode` table, so a restart resumes where it stopped; every stage is idempotent. *Regenerate* (panel: "Yeniden üret") can restart one episode from any stage without touching raw Whisper data or the context of the earlier episodes; later episodes are marked "bağlam eski" (stale).
+
+### Provider configuration (`.env` on the server; keys never go to git)
+
+```
+LLM_PROVIDER=ollama            # ollama | openai (any OpenAI-compatible endpoint) | anthropic
+LLM_BASE_URL=http://eclipse-llm:11434
+LLM_MODEL=gemma3:4b            # default model; per stage: LLM_MODEL_CORRECT / _TRANSLATE / _REVIEW / _MEMORY
+LLM_API_KEY=                   # for openai/anthropic
+WHISPER_MODEL=small            # small | medium | large-v3 ...
+```
+Every call is metered (`ai_usage`: tokens in/out, ms, failures, raw reply) so models can be compared. `GET /subtitle-ai/config` shows the active setup (never the key); `GET /dramas/:id/subtitle-ai` shows per-episode status and usage; the admin panel shows the same plus a side-by-side QA table (raw → corrected → draft → final).
+
+Tests: `node --test test/` (the pipeline logic is tested with deterministic fake Whisper/LLM servers). Real-model measurements are produced with `eval/run-episodes.mjs` and `eval/report.mjs`; their outputs contain dialogue of private content and are git-ignored.

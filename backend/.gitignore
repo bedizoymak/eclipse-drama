@@ -6,3 +6,9 @@ media/inbox/
 .env
 .prod-password.txt
 stt-build.log
+
+# evaluation outputs contain the dialogue of private library content: never commit
+eval/results/
+eval/*.json
+eval/*.vtt
+eval/*.log
