@@ -7,3 +7,6 @@ backend/.env
 app/build/
 app/.dart_tool/
 *.log
+
+
+scripts/.last-deploy

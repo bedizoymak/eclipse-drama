@@ -138,6 +138,9 @@ async function download(ctx, episode) {
       return { kind: 'file', path: file, duration: result.duration, fromSeries: true };
     } catch (error) {
       const detail = String(error.stderr || error.message);
+      if (/AGE_VERIFICATION_REQUIRED/.test(detail)) {
+        throw new ApiError(422, 'AGE_VERIFICATION_REQUIRED', 'Yaş doğrulaması gerekiyor. Bu bölüm otomatik olarak işlenemedi.');
+      }
       if (/istek sınırı|HTTP hatası: 429/i.test(detail)) {
         if (attempt < 2) { await new Promise(resolve => setTimeout(resolve, 180000)); continue; }
         throw new ApiError(422, 'SOURCE_RATE_LIMIT', 'Kaynak site istek sınırı koydu. Bekledikten sonra başarısız bölümleri yeniden deneyin.');

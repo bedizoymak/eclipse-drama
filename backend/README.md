@@ -32,6 +32,19 @@ No inbound Windows port or admin password is required. Secrets and the FetchV
 package stay outside git. The default Docker stack can still serve and import local
 files; the browser runs separately on Windows.
 
+To keep a site confirmation made by the user in the worker's Shortizle session,
+set `FETCHV_SHORTIZLE_PROFILE` to a dedicated Chromium profile directory on
+Windows. Open the same profile with `fetchv-episode.mjs <episode-url> --setup`
+and complete the site's confirmation manually. The setup closes after playback
+is observed. Run setup before enabling the profile in the scheduled worker to
+avoid launching two Chromium processes on the same profile. Mini Dizi İzle
+continues to use temporary profiles.
+
+The Windows worker can optionally test browser reuse with
+`SERIES_REUSE_BROWSER=1`. It keeps the browser between episodes, opens fresh
+episode and task tabs, and closes the browser after two idle minutes. Leave the
+flag unset to keep the default isolated-browser workflow.
+
 ## Authorization gate for the legacy imports API
 Only content you are entitled to use is imported. Adapters (`lib/adapters.mjs`):
 

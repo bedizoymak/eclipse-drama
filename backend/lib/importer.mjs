@@ -214,7 +214,14 @@ export function createImporter({ db, mediaDir, dataDir, seriesWorker = null, log
           const result = await withRetry(() => importEpisode({ adapter, ctx, dramaId, ep: eps[i], jobId: id, auth, usedHashes }), `episode ${ep.number}`);
           ep.status = 'done'; ep.error = null;
           if (result.sha256) ep.sha256 = result.sha256;
-        } catch (e) { ep.status = 'failed'; ep.error = e.message || String(e); log(`[import ${id}] episode ${ep.number} failed: ${ep.error}`); }
+        } catch (e) {
+          ep.status = 'failed'; ep.error = e.message || String(e);
+          log(`[import ${id}] episode ${ep.number} failed: ${ep.error}`);
+          if (isSeries && e.code === 'AGE_VERIFICATION_REQUIRED') {
+            save(id, { episodes: state, done: state.filter(x => x.status === 'done').length });
+            throw e;
+          }
+        }
         save(id, { episodes: state, done: state.filter((x) => x.status === 'done').length });
       }
       if (!db.prepare("SELECT 1 FROM dramas WHERE id=? AND poster!=''").get(dramaId)) {

@@ -3,51 +3,82 @@ import { mkdtemp, mkdir, readFile, writeFile, stat, rm } from 'node:fs/promises'
 import { resolve, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { setTimeout as delay } from 'node:timers/promises';
+import { pathToFileURL } from 'node:url';
 
-const [pageAddress, mode] = process.argv.slice(2);
-if (!process.env.FETCHV_EXTENSION || !process.env.FETCHV_DOWNLOAD_DIR) throw new Error('FetchV çalışma dizinleri gerekli.');
-const extensionPath = resolve(process.env.FETCHV_EXTENSION);
-if (!pageAddress || (mode && mode !== '--inspect')) {
-  console.error('Kullanım: node fetchv-episode.mjs "https://video-sayfasi" [--inspect]');
-  process.exit(1);
-}
+function episodeURL(pageAddress) {
 const target = new URL(pageAddress);
 if (target.protocol !== 'https:' || target.username || target.password || target.port || target.search ||
     !((target.hostname === 'minidiziizle.com' && /^\/bolum\/[a-z0-9-]+-\d+-bolum\/?$/.test(target.pathname)) ||
       (target.hostname === 'shortizle.com' && /^\/watch\/[a-z0-9-]+\/1\/\d+\/?$/.test(target.pathname)))) {
   throw new Error('Desteklenen sitelerden birinin bölüm adresi gerekli.');
 }
+return target;
+}
+
+async function openSession(target, { visible = false } = {}) {
+if (!process.env.FETCHV_EXTENSION || !process.env.FETCHV_DOWNLOAD_DIR) throw new Error('FetchV çalışma dizinleri gerekli.');
+const extensionPath = resolve(process.env.FETCHV_EXTENSION);
 const manifest = JSON.parse(await readFile(join(extensionPath, 'manifest.json'), 'utf8'));
 if (manifest.version !== '4.0.4') throw new Error('Bu araç FetchV 4.0.4 bekliyor.');
 
-const profile = await mkdtemp(join(tmpdir(), 'fetchv-'));
+const savedProfile = target.hostname === 'shortizle.com' && process.env.FETCHV_SHORTIZLE_PROFILE;
+if (visible && !savedProfile) throw new Error('Shortizle çalışan profili tanımlanmalı.');
+const profile = savedProfile ? resolve(savedProfile) : await mkdtemp(join(tmpdir(), 'fetchv-'));
 const downloadFolder = resolve(process.env.FETCHV_DOWNLOAD_DIR);
+const preferencesFile = join(profile, 'Default', 'Preferences');
 await mkdir(join(profile, 'Default'), { recursive: true });
-await writeFile(join(profile, 'Default', 'Preferences'), JSON.stringify({
-  download: { default_directory: downloadFolder, prompt_for_download: false, directory_upgrade: true },
+const preferences = JSON.parse(await readFile(preferencesFile, 'utf8').catch(error => {
+  if (error.code === 'ENOENT') return '{}';
+  throw error;
 }));
+preferences.download = { ...preferences.download, default_directory: downloadFolder,
+  prompt_for_download: false, directory_upgrade: true };
+await writeFile(preferencesFile, JSON.stringify(preferences));
 let context;
 try {
   context = await chromium.launchPersistentContext(profile, {
   channel: 'chromium',
   chromiumSandbox: true,
-  headless: process.env.FETCHV_HEADLESS === '1',
+  headless: !visible && process.env.FETCHV_HEADLESS === '1',
   args: [
     '--disable-extensions-except=' + extensionPath,
     '--load-extension=' + extensionPath,
     '--autoplay-policy=no-user-gesture-required',
   ],
   });
-  await run();
-} finally {
-  try { await context?.close(); } finally { await rm(profile, { recursive: true, force: true }); }
+  return { context, hostname: target.hostname, async close() {
+    try { await context.close(); }
+    finally { if (!savedProfile) await rm(profile, { recursive: true, force: true }); }
+  } };
+} catch (error) {
+  if (!savedProfile) await rm(profile, { recursive: true, force: true });
+  throw error;
+}
 }
 
-async function run() {
+async function waitForManualPlayback(context, target) {
+  const page = context.pages()[0] ?? await context.newPage();
+  await page.goto(target.href, { waitUntil: 'domcontentloaded' });
+  await page.waitForFunction(() => {
+    const video = document.querySelector('video');
+    return video && video.currentTime > 0 && Number.isFinite(video.duration);
+  }, null, { timeout: 600_000 });
+  console.log('Shortizle oynatması doğrulandı. Çalışan profili kaydedildi.');
+}
+
+async function run(context, target, mode, expectedEpisode) {
   const worker = context.serviceWorkers()[0] || await context.waitForEvent('serviceworker');
   const extensionOrigin = 'chrome-extension://' + new URL(worker.url()).host;
-  const control = context.pages()[0] ?? await context.newPage();
+  const control = await context.newPage();
   const source = await context.newPage();
+  source.on('popup', popup => { void popup.close().catch(() => {}); });
+  const ageGate = source.getByRole('button', { name: /^(?:18 yaşından büyüğüm|18 yaşından küçüğüm|i am (?:over )?18|under 18)$/i });
+  async function checkPlaybackGate() {
+    if (await ageGate.first().isVisible()) throw new Error('AGE_VERIFICATION_REQUIRED: Yaş doğrulaması gerekiyor.');
+    if (await source.getByText(/çok fazla istek gönderildi/i).first().isVisible()) {
+      throw new Error('Site istek sınırı: birkaç dakika sonra tekrar deneyin.');
+    }
+  }
   await source.addInitScript(() => {
     window.addEventListener('encrypted', () => { window.eclipseEncryptedMedia = true; }, true);
   });
@@ -77,30 +108,23 @@ async function run() {
     throw new Error('Sayfa HTTP hatası: 403');
   }
   const lazyPlay = source.locator('button[data-mdz-oynat]').first();
-  if (await lazyPlay.count()) {
-    await source.waitForLoadState('load', { timeout: 8000 }).catch(() => {});
-    for (let attempt = 0; attempt < 4; attempt++) {
-      if (await source.locator('video').count()) break;
-      if (await source.getByText(/çok fazla istek gönderildi/i).first().isVisible()) {
-        throw new Error('Site istek sınırı: birkaç dakika sonra tekrar deneyin.');
-      }
-      for (const selector of ['.mdz-tg__kapat', '.mdz-pwa__kapat', 'button[data-mr-kapat]']) {
-        const close = source.locator(selector).first();
-        if (await close.isVisible()) await close.click({ timeout: 1500 }).catch(() => {});
-      }
-      if (await lazyPlay.isVisible()) await lazyPlay.click({ timeout: 2500 }).catch(error => {
-        if (process.env.FETCHV_DEBUG) console.error(error.message);
-      });
-      await delay(1100);
+  if (await lazyPlay.count()) await source.waitForLoadState('load', { timeout: 8000 }).catch(() => {});
+  const adClose = source.getByRole('button', { name: /^(?:reklam[ıi] (?:kapat|geç)|close ad|skip ads?)$/i }).first();
+  const playButton = source.getByRole('button', { name: /^(oynat|play|lecture|reproducir|izle)$/i }).first();
+  for (let attempt = 0; attempt < 5; attempt++) {
+    await checkPlaybackGate();
+    for (const close of [adClose, ...['.mdz-tg__kapat', '.mdz-pwa__kapat', 'button[data-mr-kapat]']
+      .map(selector => source.locator(selector).first())]) {
+      if (await close.isVisible() && await close.isEnabled()) await close.click({ timeout: 1200 }).catch(() => {});
     }
-  } else {
-    const playButton = source.getByRole('button', { name: /^(oynat|play|lecture|reproducir|izle)$/i }).first();
-    if (await playButton.isVisible()) await playButton.click({ timeout: 5000 }).catch(() => {});
+    await checkPlaybackGate();
+    if (await source.locator('video').count() && !await adClose.isVisible()) break;
+    const play = await lazyPlay.isVisible() ? lazyPlay : playButton;
+    if (await play.isVisible()) await play.click({ timeout: 2000 }).catch(() => {});
+    await delay(1000);
   }
   await source.locator('video').first().waitFor({ state: 'attached', timeout: 12000 }).catch(async error => {
-    if (await source.getByText(/çok fazla istek gönderildi/i).first().isVisible()) {
-      throw new Error('Site istek sınırı: birkaç dakika sonra tekrar deneyin.');
-    }
+    await checkPlaybackGate();
     if (mode === '--inspect') console.error(await source.locator('body').evaluate(body => ({
       title: document.title,
       matchingLines: body.innerText.split('\n').filter(line => /oynat|yüklen|hata|bekle|erişim|geçici|premium|reklam|kilit/i.test(line)).slice(0, 16),
@@ -118,6 +142,7 @@ async function run() {
     }
     return window.eclipseEncryptedMedia || (video?.currentSrc && Number.isFinite(video.duration) && video.duration > 0);
   }, null, { timeout: 25000 }).catch(async () => {
+    await checkPlaybackGate();
     const status = await source.locator('video').first().evaluate(video => ({
       source: Boolean(video.currentSrc), ready: video.readyState,
       error: video.error?.message, code: video.error?.code,
@@ -135,7 +160,6 @@ async function run() {
   if (loaded.origin !== target.origin || loaded.pathname.replace(/\/$/, '') !== target.pathname.replace(/\/$/, '')) {
     throw new Error('Oynatıcı aynı bölümün sayfasında kalmadı.');
   }
-  const expectedEpisode = process.env.FETCHV_EXPECT_EPISODE;
   const episodePattern = expectedEpisode && new RegExp('(?:^|[\\s(])' + expectedEpisode + '\\. bölüm(?:\\b|\\s|$)', 'iu');
   const pageTitle = await source.title();
   if (episodePattern && ![player.label, pageTitle].some(label => label && episodePattern.test(label))) {
@@ -171,10 +195,11 @@ async function run() {
   let inspected = false;
   for (let attempt = 0; attempt < 20 && !selected; attempt++) {
     const media = await control.evaluate(tabId => globalThis.fetchvRequest('media-load', { tabId }), tab.id);
-    if (mode === '--inspect' && media?.length) {
+    if (mode === '--inspect' && media?.length && (attempt >= 3 || media.some(item => item.url === player.url || observedPlaylists.has(item.url)))) {
       console.log(JSON.stringify({ player: { ...player, url: undefined }, sourceMatches: media.map(item => ({
         keys: Object.keys(item),
         duration: item.duration,
+        difference: Number.isFinite(item.duration) ? Math.abs(item.duration - player.duration) : null,
         type: item.type,
         levels: item.levels?.map(level => ({ resolution: level.resolution, height: level.height })),
         audioTracks: item.audios?.map(({ id, language, lang, name }) => ({ id, language, lang, name })),
@@ -188,7 +213,7 @@ async function run() {
     const exact = media?.filter(item => item.url === player.url) ?? [];
     const sameDuration = media?.filter(item => item.duration > 0 && Math.abs(item.duration - player.duration) < 1) ?? [];
     const matchedPlaylist = sameDuration.filter(item => observedPlaylists.has(item.url) &&
-      Math.abs(item.duration - player.duration) < 0.015);
+      Math.abs(item.duration - player.duration) <= 0.5);
     const uniquePlaylist = new Set(matchedPlaylist.map(item => item.url)).size === 1 ? matchedPlaylist[0] : undefined;
     selected = exact[0] || uniquePlaylist ||
       (process.env.FETCHV_REQUIRE_SOURCE !== '1' && sameDuration.length === 1 ? sameDuration[0] : undefined);
@@ -213,12 +238,25 @@ async function run() {
 
     const previousIds = await control.evaluate(async () => (await chrome.downloads.search({})).map(item => item.id));
     const task = await context.newPage();
+    const taskOrigin = 'https://fetchv.net';
+    task.on('popup', popup => { void popup.close().catch(() => {}); });
+    await task.route('**/*', async route => {
+      const request = route.request();
+      if (request.isNavigationRequest() && request.frame() === task.mainFrame() &&
+          new URL(request.url()).origin !== taskOrigin) {
+        if (process.env.FETCHV_DEBUG) console.error('FetchV görev sekmesinde harici yönlendirme durduruldu.');
+        // A 204 cancels a document navigation without replacing the task with a browser error page.
+        await route.fulfill({ status: 204 });
+        return;
+      }
+      await route.continue();
+    });
     if (process.env.FETCHV_DEBUG) {
       task.on('console', message => {
         if (message.type() === 'error') console.error('Görev:', message.text().slice(0, 180));
       });
     }
-    await task.goto('https://fetchv.net/task/download', { waitUntil: 'domcontentloaded' });
+    await task.goto(taskOrigin + '/task/download', { waitUntil: 'domcontentloaded' });
     if (process.env.FETCHV_DEBUG) {
       await delay(2000);
       console.error(await task.evaluate(() => ({
@@ -234,7 +272,7 @@ async function run() {
     let saveAttempts = 0;
     while (Date.now() < deadline) {
       if (new URL(task.url()).hostname !== 'fetchv.net') {
-        throw new Error('FetchV görev sekmesi başka bir siteye yönlendirildi.');
+        throw new Error('FetchV görev sekmesi başka bir siteye yönlendirildi (' + new URL(task.url()).hostname + ').');
       }
       const recent = await control.evaluate(async ids => {
         const items = await chrome.downloads.search({ orderBy: ['-startTime'] });
@@ -259,12 +297,75 @@ async function run() {
     if (item?.state !== 'complete') throw new Error('İndirme belirtilen sürede tamamlanmadı. Görev: ' + await task.title());
     const file = await stat(item.filename);
     if (!file.size) throw new Error('İndirilen dosya boş.');
-    console.log(JSON.stringify({
-      video: player.label || target.href, file: item.filename, bytes: file.size, duration: player.duration,
+    return {
+      video: player.label || target.href, file: item.filename, bytes: file.size,
+      duration: matchingMethod === 'playlist-url-and-duration' ? selected.duration : player.duration,
+      playerDuration: player.duration,
       subtitle: caption?.state === 'complete' ? caption.filename : undefined,
       subtitleLanguage: subtitle?.language,
       matchingMethod,
-    }, null, 2));
+    };
   }
 }
+
+function serveEpisodes() {
+  let session;
+  let uses = 0;
+  let busy = false;
+  process.on('disconnect', () => { void (async () => {
+    try { await session?.close(); } finally { process.exit(0); }
+  })(); });
+  process.on('message', async message => {
+    if (busy || message?.kind !== 'episode') return;
+    busy = true;
+    try {
+      const target = episodeURL(message.url);
+      if (!session || uses >= 24 || session.hostname !== target.hostname) {
+        await session?.close();
+        session = null;
+        session = await openSession(target);
+        uses = 0;
+      }
+      uses++;
+      let result;
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const initialPages = new Set(session.context.pages());
+        try {
+          result = await run(session.context, target, null, String(message.episode));
+          break;
+        } catch (error) {
+          if (attempt || !/görev sekmesi başka|FetchV indirme görevini kabul etmedi/i.test(error.message)) throw error;
+        } finally {
+          await Promise.allSettled(session.context.pages().filter(page => !initialPages.has(page)).map(page => page.close()));
+        }
+      }
+      process.send?.({ id: message.id, result });
+    } catch (error) {
+      process.send?.({ id: message.id, error: error.message });
+    } finally {
+      busy = false;
+    }
+  });
+}
+
+async function main() {
+  const [address, mode] = process.argv.slice(2);
+  if (address === '--worker' && process.send) { serveEpisodes(); return; }
+  if (!address || (mode && !['--inspect', '--setup'].includes(mode))) {
+    throw new Error('Kullanım: node fetchv-episode.mjs "https://video-sayfasi" [--inspect | --setup]');
+  }
+  const target = episodeURL(address);
+  const session = await openSession(target, { visible: mode === '--setup' });
+  try {
+    if (mode === '--setup') await waitForManualPlayback(session.context, target);
+    else {
+      const result = await run(session.context, target, mode, process.env.FETCHV_EXPECT_EPISODE);
+      if (result) console.log(JSON.stringify(result, null, 2));
+    }
+  } finally {
+    await session.close();
+  }
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) await main();
 

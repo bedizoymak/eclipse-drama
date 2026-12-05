@@ -126,6 +126,7 @@ export function createSeriesWorker(token) {
       return;
     }
     const hard = {
+      AGE_VERIFICATION_REQUIRED: 'Yaş doğrulaması gerekiyor. Bu bölüm otomatik olarak işlenemedi.',
       NOT_AUTHORIZED: 'Kaynak oynatmaya izin vermedi veya DRM gerektiriyor.',
       SERIES_NOT_CONFIGURED: 'Windows çalışanında Playwright Chromium ve FetchV 4.0.4 kurulumu gerekli.',
       TOO_LARGE: 'Bölüm, aktarım boyutu sınırını aşıyor (90 MB).',
