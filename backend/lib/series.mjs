@@ -39,13 +39,18 @@ function htmlMeta(html, key) {
 
 export function seriesFromHtml(html, address) {
  const url = new URL(seriesURL(address));
- const slug = url.pathname.split('/')[2]; // /izle/slug
+ // Slug'u al: /dizi/slug veya /izle/slug
+ const slug = url.pathname.split('/')[2]; 
   
  console.log('[DEBUG] Parsing series for slug:', slug, 'at:', url.href);
 
  const episodes = new Map();
  
- // 1. Durum: /izle/slug/bolum-X veya /izle/slug/X şeklinde linkler
+ // 1. Durum: /dizi/slug/bolum-X veya /dizi/slug/X şeklinde linkler
+ // Örnek: /dizi/eski-sevgilim-artik-ceo/1
+ const patternCatalog = new RegExp(`^/${slug}/?(\\d+)$`, 'i');
+ 
+ // 2. Durum: /izle/slug/bolum-X veya /izle/slug/X şeklinde linkler
  // Örnek: /izle/eski-sevgilim-artik-ceo/1
  const patternWatch = new RegExp(`^/${slug}/?(\\d+)$`, 'i');
 
@@ -65,10 +70,18 @@ export function seriesFromHtml(html, address) {
    
    let number = null;
    
+   // Katalog linki mi? (/dizi/slug/1)
+   const matchCatalog = cleanPath.match(patternCatalog);
+   if (matchCatalog) {
+     number = Number(matchCatalog[1]);
+   }
+   
    // İzle linki mi? (/izle/slug/1)
-   const matchWatch = cleanPath.match(patternWatch);
-   if (matchWatch) {
-     number = Number(matchWatch[1]);
+   if (number === null) {
+     const matchWatch = cleanPath.match(patternWatch);
+     if (matchWatch) {
+       number = Number(matchWatch[1]);
+     }
    }
    
    // Bölüm numarası bulundu mu?
@@ -82,7 +95,7 @@ export function seriesFromHtml(html, address) {
  // Eğer hiç episode bulunamazsa, HTML'den direkt "Bölüm X" yazılarını veya linkleri dene
  if (episodes.size === 0) {
    // Basit fallback: Sayfadaki tüm sayıları dene (riskli ama gerekli)
-   // Veya daha güvenli bir yöntem: /izle/slug/... pattern'ini tekrar dene
+   // Veya daha güvenli bir yöntem: /dizi/slug/... pattern'ini tekrar dene
    const numbers = [...html.matchAll(/(?:bolum|episode)[-_](\d+)/gi)].map(m => Number(m[1])).filter(n => n >= 1 && n <= MAX_EPISODES);
    if (numbers.length > 0) {
      const uniqueNumbers = [...new Set(numbers)].sort((a, b) => a - b);
