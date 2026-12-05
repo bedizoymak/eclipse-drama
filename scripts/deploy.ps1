@@ -42,7 +42,6 @@ $IncludePaths = @('app', 'backend', 'codemagic.yaml', 'scripts', '.gitignore')
 # Otomatik commit'e ve sunucuya GIRMEYEN dosyalar. Baska bir oturum/kisi bunlarin uzerinde calisiyor,
 # yarim hallerinin yanlislikla yayinlanmasini onler. Kendi dosyalarini bilincli olarak elle commit'le.
 $ExcludePaths = @(
-  'backend/lib/series.mjs', 'backend/lib/series-worker.mjs',
   'backend/tools/series-worker.mjs', 'backend/tools/fetchv-episode.mjs',
   'backend/test/series.test.mjs', 'backend/test/series-worker.test.mjs'
 )

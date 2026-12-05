@@ -9,8 +9,6 @@ const exec = promisify(execFile);
 const worker = fileURLToPath(new URL('../tools/fetchv-episode.mjs', import.meta.url));
 const MAX_EPISODES = 500;
 const ENDPOINTS = {
-  'minidiziizle.com': slug => new RegExp('^/bolum/' + slug + '-(\\d+)-bolum/?$'),
-  'shortizle.com': slug => new RegExp('^/watch/' + slug + '/1/(\\d+)/?$'),
 };
 const decode = value => String(value || '').replace(/&amp;|&#038;/gi, '&').replace(/&quot;/gi, '"')
   .replace(/&apos;|&#39;|&#039;/gi, "'").replace(/&#8211;/g, '–').replace(/&#8217;/g, '’').trim();
