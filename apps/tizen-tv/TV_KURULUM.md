@@ -34,3 +34,6 @@ OK = seç/duraklat · ◀▶ = ±10 sn (hızlı basınca artar) · ▲▼ (oynat
 - **Kurulum "Error -4 / signature" hatası**: sertifikadaki DUID TV ile uyuşmuyor → B adımını doğru DUID ile tekrarlayın.
 - **sdb connect başarısız**: PC IP'si TV'de doğru mu, TV yeniden başlatıldı mı, güvenlik duvarı 26101 portu.
 - **Sertifika süresi**: Samsung geliştirici sertifikaları sınırlı süreli; dolunca B + C'yi tekrarlayın.
+
+## Not: bu bilgisayarda otomatik kurulum durumu
+Tizen Studio CLI ve JDK 8 kuruldu, fakat Package Manager "Cannot install updates" hatasıyla **TV Extensions, Samsung Certificate Extension ve Emulator** paketlerini kuramadı; bu yüzden B adımındaki Certificate Manager yok. Çözüm: Tizen Studio'yu grafik arayüzlü tam sürümle (developer.tizen.org) kurun → *Package Manager → Extension SDK* → **TV Extensions** + **Samsung Certificate Extension** → *Tools → Certificate Manager*. Ayrıca CLI'nin `security-profiles add` komutu burada NPE verdi; profili Certificate Manager ile oluşturmak daha güvenilir. İmzasız test paketi: `npm run wgt:unsigned`.
