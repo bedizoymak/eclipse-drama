@@ -49,6 +49,18 @@ $ExcludePaths = @(
 $ServerNever = @('backend/eval', 'backend/test', 'backend/tools')
 # ---------------------------------------------------------------------------------------------
 
+# --- Hata yakalama: pencere ASLA hemen kapanmaz, her sey scripts\deploy.log dosyasina da yazilir ---
+$LogFile = Join-Path (Split-Path -Parent $MyInvocation.MyCommand.Path) 'deploy.log'
+try { Start-Transcript -Path $LogFile -Force | Out-Null } catch { }
+trap {
+  Write-Host ""
+  Write-Host "[HATA] $($_.Exception.Message)" -ForegroundColor Red
+  if ($_.InvocationInfo) { Write-Host ("   satir " + $_.InvocationInfo.ScriptLineNumber + ": " + $_.InvocationInfo.Line.Trim()) -ForegroundColor DarkRed }
+  Write-Host "   Ayrintili kayit: $LogFile" -ForegroundColor Yellow
+  try { Stop-Transcript | Out-Null } catch { }
+  if (-not $NoPause) { [void](Read-Host "Kapatmak icin Enter'a bas") }
+  exit 1
+}
 $ErrorActionPreference = 'Stop'
 $Repo = Split-Path -Parent $PSScriptRoot
 Set-Location $Repo
@@ -121,6 +133,12 @@ if ($status) {
     $a = Read-Host "Yukaridaki dosyalar su mesajla commit edilsin mi?  '$Message'  [E/h]"
     if ($a -match '^(h|n)') { Fail 'Iptal edildi.' }
   }
+  $gn = (& git.exe config --get user.name); $ge = (& git.exe config --get user.email)
+  if (-not $gn -or -not $ge) {
+    Fail ("Git'te kimlik tanimli degil (commit atilamaz). Bir kere sunlari calistir:`n" +
+          "     git config --global user.name  `"Adin Soyadin`"`n" +
+          "     git config --global user.email `"epostan@ornek.com`"")
+  }
   Run 'git add (yalnizca izinli yollar)' { GitC add -A -- @pathspec }
   Run 'git commit' { GitC commit -m $Message }
   $staged = $true
@@ -181,3 +199,4 @@ if (-not $DryRun) { Set-Content -Path $Marker -Value $head }
 Step 'Bitti'
 Write-Host "  Son dagitilan commit: $($head.Substring(0,7))" -ForegroundColor Green
 PauseEnd
+try { Stop-Transcript | Out-Null } catch { }

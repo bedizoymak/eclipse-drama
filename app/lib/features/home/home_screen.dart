@@ -84,7 +84,7 @@ class HomeScreen extends StatelessWidget {
                         const SizedBox(width: 8),
                         const Expanded(
                           child: Text(
-                            'Eclipse Drama',
+                            'Drama Eclipse',
                             style: TextStyle(
                                 fontWeight: FontWeight.w900, fontSize: 17),
                           ),

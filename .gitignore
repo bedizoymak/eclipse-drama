@@ -10,3 +10,4 @@ app/.dart_tool/
 
 
 scripts/.last-deploy
+scripts/deploy.log
