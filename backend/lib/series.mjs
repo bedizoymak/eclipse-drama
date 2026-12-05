@@ -104,12 +104,12 @@ export function seriesFromHtml(html, address) {
   };
 }
 
-export async function fetchSeriesHTML(value) {
+export async function fetchSeriesHTML(value, signal) {
   const url = seriesURL(value);
   const origin = new URL(url).origin;
-  if (!(await robotsAllows(url))) throw new ApiError(422, 'NOT_AUTHORIZED', 'Kaynağın robots.txt dosyası otomatik erişime izin vermiyor.');
+  if (!(await robotsAllows(url, signal))) throw new ApiError(422, 'NOT_AUTHORIZED', 'Kaynağın robots.txt dosyası otomatik erişime izin vermiyor.');
   const { res, body } = await safeFetch(url, {
-    maxBytes: 8 * 1024 * 1024,
+    signal, maxBytes: 8 * 1024 * 1024,
     validateTarget(target) {
       if (target.origin !== origin) throw new ApiError(422, 'NOT_AUTHORIZED', 'Dizi sayfası farklı bir siteye yönlendirildi.');
     },
@@ -124,14 +124,14 @@ export async function fetchSeriesHTML(value) {
 
 async function load(ctx) {
   if (ctx.series) return ctx.series;
-  ctx.series = ctx.fetchCatalog ? await ctx.fetchCatalog(ctx) : seriesFromHtml(await fetchSeriesHTML(ctx.url), ctx.url);
+  ctx.series = ctx.fetchCatalog ? await ctx.fetchCatalog(ctx) : seriesFromHtml(await fetchSeriesHTML(ctx.url, ctx.signal), ctx.url);
   return ctx.series;
 }
 
 let lastStart = 0;
 async function download(ctx, episode) {
   if (ctx.downloadEpisode) return ctx.downloadEpisode(ctx, episode);
-  if (!(await robotsAllows(episode.ref))) throw new ApiError(422, 'NOT_AUTHORIZED', 'Kaynağın robots.txt dosyası bu bölüme erişime izin vermiyor.');
+  if (!(await robotsAllows(episode.ref, ctx.signal))) throw new ApiError(422, 'NOT_AUTHORIZED', 'Kaynağın robots.txt dosyası bu bölüme erişime izin vermiyor.');
   const extension = process.env.SERIES_FETCHV_DIR;
   if (!extension) throw new ApiError(422, 'SERIES_NOT_CONFIGURED', 'Sunucuda SERIES_FETCHV_DIR ayarlanmamış.');
   const dir = path.join(ctx.workDir, 'episode-' + episode.number);
@@ -147,7 +147,7 @@ async function download(ctx, episode) {
         env: { ...env, FETCHV_EXTENSION: path.resolve(extension), FETCHV_DOWNLOAD_DIR: dir,
           FETCHV_EXPECT_EPISODE: String(episode.number), FETCHV_REQUIRE_SOURCE: '1',
           FETCHV_HEADLESS: process.env.SERIES_HEADLESS === '1' ? '1' : '0' },
-        timeout: 150000, windowsHide: true, maxBuffer: 128 * 1024,
+      signal: ctx.signal, timeout: 150000, windowsHide: true, maxBuffer: 128 * 1024,
       });
       const result = JSON.parse(stdout);
       const file = await fs.realpath(result.file);

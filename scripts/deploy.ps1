@@ -32,6 +32,7 @@ param(
 $SshHost         = 'oracle-lab'                       # ~/.ssh/config icindeki takma ad
 $RemoteDir       = '~/eclipse-drama'
 $ServerHealth    = 'http://localhost:18095/health'    # sunucunun kendi icinden bakilir
+$WorkerTask      = 'EclipseDramaSeriesWorker'
 $CodemagicAppId  = '6b1110d89e9199bcfae3e053'
 $CodemagicFlow   = 'ios-testflight-internal'          # codemagic.yaml icindeki workflow adi
 $Flutter         = if ($env:FLUTTER_BIN) { $env:FLUTTER_BIN } else { 'C:\dev\flutter\bin\flutter.bat' }
@@ -42,7 +43,6 @@ $IncludePaths = @('app', 'backend', 'codemagic.yaml', 'scripts', '.gitignore')
 # Otomatik commit'e ve sunucuya GIRMEYEN dosyalar. Baska bir oturum/kisi bunlarin uzerinde calisiyor,
 # yarim hallerinin yanlislikla yayinlanmasini onler. Kendi dosyalarini bilincli olarak elle commit'le.
 $ExcludePaths = @(
-  'backend/tools/series-worker.mjs', 'backend/tools/fetchv-episode.mjs',
   'backend/test/series.test.mjs', 'backend/test/series-worker.test.mjs'
 )
 # Sunucuya hic gitmeyecek (git'te olsa bile) klasorler
@@ -77,6 +77,42 @@ function Run([string]$what, [scriptblock]$cmd) {
   if ($LASTEXITCODE -ne 0) { Fail "$what basarisiz (cikis kodu $LASTEXITCODE)" }
 }
 function GitC { & git.exe @args }
+
+function RestartSeriesWorker {
+  Step 'Windows dizi isleyicisi'
+  if ($DryRun) {
+    Write-Host "  [dry-run] $WorkerTask yeniden baslatilir ve sunucu baglantisi kontrol edilir"
+    return
+  }
+  $task = Get-ScheduledTask -TaskName $WorkerTask -TaskPath '\' -ErrorAction Stop
+  $log = Join-Path $Repo 'backend/series-worker.log'
+  $restartAt = (Get-Date).ToUniversalTime()
+  if ($task.State -eq 'Running') {
+    Stop-ScheduledTask -InputObject $task
+    $deadline = (Get-Date).AddSeconds(15)
+    do {
+      Start-Sleep -Milliseconds 300
+      $task = Get-ScheduledTask -TaskName $WorkerTask -TaskPath '\'
+    } while ($task.State -eq 'Running' -and (Get-Date) -lt $deadline)
+    if ($task.State -eq 'Running') { Fail "$WorkerTask zamaninda durmadi." }
+  }
+  Start-ScheduledTask -InputObject $task
+  $deadline = (Get-Date).AddSeconds(30)
+  do {
+    Start-Sleep -Seconds 1
+    if (Test-Path -LiteralPath $log) {
+      $lines = Get-Content -LiteralPath $log -Encoding UTF8 -Tail 30
+      foreach ($line in $lines) {
+        if ($line -match '^(\S+) Sunucu ba.+do.ruland.\.$' -and
+            ([DateTimeOffset]::Parse($Matches[1])).UtcDateTime -ge $restartAt) {
+          Ok 'Windows isleyicisi sunucuya baglandi.'
+          return
+        }
+      }
+    }
+  } while ((Get-Date) -lt $deadline)
+  Fail "$WorkerTask yeniden baslatildi fakat sunucu baglantisi dogrulanamadi. Kayit: $log"
+}
 
 # ---------------------------------------------------------------- 0. Kontroller
 Step 'Kontroller'
@@ -173,6 +209,11 @@ if ($backendChanged) {
     if ($h -match '"ok":\s*true') { Ok "Sunucu ayakta: $h" } else { Fail "Saglik kontrolu basarisiz: $h" }
   } else { Write-Host '  [dry-run] curl /health' -ForegroundColor DarkGray }
 } else { Write-Host "`n(sunucuda degisiklik yok, atlandi)" -ForegroundColor DarkGray }
+
+if ($backendChanged -and ($ServerOnly -or -not $lastDeployed -or
+    ($allChanged -match '^backend/(lib/(series|util)\.mjs|tools/(series-worker|fetchv-episode)\.mjs)$'))) {
+  RestartSeriesWorker
+}
 
 # ---------------------------------------------------------------- 6. iOS (Codemagic)
 if ($appChanged) {

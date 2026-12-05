@@ -61,7 +61,11 @@ async function refresh(){if(!T)return;try{
  const {items:jobs}=await api('GET','/imports');
  $('jobs').innerHTML=jobs.length?jobs.map(j=>`<div class="row"><span class="pill st-${j.status}">${j.status}</span><b>${esc(j.title||j.url)}</b>
   <div class="bar"><i style="width:${pct(j)}%"></i></div><small>${j.progress.done}/${j.progress.total} · ${esc(j.adapter)}</small>
-  ${j.status==='failed'?`<button onclick="retry('${j.id}')">Retry failed</button>`:''}<button class="sec" onclick="rmJob('${j.id}')">×</button>
+  ${j.status==='failed'?`<button onclick="retry('${j.id}')">Retry failed</button>`:''}
+  ${j.status==='cancelling'?'<small>Durduruluyor…</small>':
+    ['queued','fetching','extracting','validating','importing'].includes(j.status)?
+      `<button class="sec" onclick="cancelJob('${j.id}')">Durdur</button>`:
+      `<button class="sec" title="Kaydı kaldır" aria-label="Kaydı kaldır" onclick="rmJob('${j.id}')">×</button>`}
   ${j.error?`<div class="st-failed" style="width:100%">${esc(j.error)}</div>`:''}
   ${j.episodes.filter(e=>e.status==='failed').map(e=>`<div class="st-failed" style="width:100%"><small>ep ${e.number}: ${esc(e.error)}</small></div>`).join('')}</div>`).join(''):'No imports yet.';
  const {items}=await api('GET','/catalog');
@@ -70,6 +74,7 @@ async function refresh(){if(!T)return;try{
  open.forEach(loadEps);
  }catch(e){}}
 async function retry(id){await api('POST','/imports/'+id+'/retry');refresh()}
+async function cancelJob(id){try{await api('POST','/imports/'+id+'/cancel')}catch(e){msg(e.error?.message||'İş durdurulamadı.')}refresh()}
 async function rmJob(id){try{await api('DELETE','/imports/'+id)}catch(e){msg(e.error?.message)}refresh()}
 function cov(id){const i=document.createElement('input');i.type='file';i.accept='image/*';i.onchange=async()=>{if(!i.files[0])return;try{await api('POST','/dramas/'+id+'/cover',i.files[0],true);msg('Kapak güncellendi.');refresh()}catch(e){msg(e.error?.message||'Kapak yüklenemedi')}};i.click()}
 const open=new Set();

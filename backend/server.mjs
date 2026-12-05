@@ -215,6 +215,7 @@ route('PUT', '/history', (req, ctx) => {
 // ---- imports
 if (seriesWorker) {
   route('POST', '/series-worker/claim', (req) => ok({ task: seriesWorker.claim(req) }), { open: true });
+  route('POST', '/series-worker/([^/]+)/active', (req, ctx, id) => ok({ active: seriesWorker.isActive(req, id) }), { open: true });
   route('POST', '/series-worker/([^/]+)/video', async (req, ctx, id) => {
     await seriesWorker.receive(req, id);
     return ok({});
@@ -244,6 +245,7 @@ route('GET', '/imports', () => ok({ items: importer.list() }));
 route('GET', '/imports/([^/]+)', (req, ctx, id) => { const j = importer.get(id); if (!j) throw new ApiError(404, 'APP_NOT_FOUND', 'Job not found.'); return ok({ job: j }); });
 route('POST', '/imports/([^/]+)/retry', (req, ctx, id) => ok({ job: importer.retry(id) }));
 route('DELETE', '/imports/([^/]+)', (req, ctx, id) => { importer.remove(id); return ok({}); });
+route('POST', '/imports/([^/]+)/cancel', (req, ctx, id) => ok({ job: importer.cancel(id) }));
 
 // ---- uploads into the inbox (then import `folder:<name>`)
 route('GET', '/inbox', () => ok({ folders: fs.readdirSync(INBOX_DIR, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => ({ name: d.name, files: fs.readdirSync(path.join(INBOX_DIR, d.name)).length })) }));

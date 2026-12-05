@@ -21,13 +21,16 @@ export function createSeriesWorker(token) {
   }
 
   function request(ctx, task) {
+    ctx.signal?.throwIfAborted();
     if (pending) throw new ApiError(503, 'WORKER_BUSY', 'Sunucu indirme işi zaten açık.');
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
-        pending = null;
-        reject(new ApiError(422, 'WORKER_TIMEOUT', 'Windows indirme çalışanı zamanında sonuç vermedi.'));
+        settle(job, new ApiError(422, 'WORKER_TIMEOUT', 'Windows indirme çalışanı zamanında sonuç vermedi.'));
       }, WAIT_MS);
-      pending = { id: crypto.randomUUID(), lease: null, task, workDir: ctx.workDir, resolve, reject, timer };
+      const job = { id: crypto.randomUUID(), lease: null, task, workDir: ctx.workDir, resolve, reject, timer, signal: ctx.signal };
+      job.abort = () => { if (!job.uploading) settle(job, job.signal.reason); };
+      pending = job;
+      job.signal?.addEventListener('abort', job.abort, { once: true });
     });
   }
 
@@ -47,9 +50,16 @@ export function createSeriesWorker(token) {
     return pending;
   }
 
+  function isActive(req, id) {
+    authenticate(req);
+    return Boolean(pending && pending.id === id && pending.lease?.id === req.headers['x-worker-lease'] &&
+      pending.lease.expires > Date.now() && !pending.signal?.aborted);
+  }
+
   function settle(job, error, value) {
     if (pending !== job) return;
     clearTimeout(job.timer);
+    job.signal?.removeEventListener('abort', job.abort);
     pending = null;
     if (error) job.reject(error); else job.resolve(value);
   }
@@ -76,12 +86,12 @@ export function createSeriesWorker(token) {
           if (bytes > size || bytes > MAX_BYTES) throw Error('Upload size exceeded.');
           yield chunk;
         }
-      }, fs.createWriteStream(file, { flags: 'wx' }));
+      }, fs.createWriteStream(file, { flags: 'wx' }), { signal: job.signal });
       if (bytes !== size) throw Error('Incomplete upload.');
       settle(job, null, { kind: 'file', path: file, duration, fromSeries: true });
     } catch {
       await fs.promises.rm(file, { force: true }).catch(() => {});
-      settle(job, new ApiError(502, 'WORKER_TRANSFER_FAILED', 'Windows çalışanından dosya aktarımı tamamlanamadı.'));
+      settle(job, job.signal?.reason ?? new ApiError(502, 'WORKER_TRANSFER_FAILED', 'Windows çalışanından dosya aktarımı tamamlanamadı.'));
       throw new ApiError(422, 'WORKER_TRANSFER_FAILED', 'Incomplete upload.');
     }
   }
@@ -90,6 +100,8 @@ export function createSeriesWorker(token) {
     const job = get(req, id);
     if (job.task.kind !== 'catalog') throw new ApiError(422, 'WORKER_BAD_RESULT', 'This task expects a video.');
     job.uploading = true;
+    const abortUpload = () => req.destroy();
+    job.signal?.addEventListener('abort', abortUpload, { once: true });
     try {
       let length = 0;
       const chunks = [];
@@ -110,11 +122,14 @@ export function createSeriesWorker(token) {
           catalog.coverUrl = local;
         } else catalog.coverUrl = null;
       } else catalog.coverUrl = null;
+      job.signal?.throwIfAborted();
       settle(job, null, catalog);
     } catch (error) {
       const failure = error instanceof ApiError ? error : new ApiError(422, 'WORKER_BAD_RESULT', 'Catalog result could not be parsed.');
-      settle(job, failure);
+      settle(job, job.signal?.reason ?? failure);
       throw failure;
+    } finally {
+      job.signal?.removeEventListener('abort', abortUpload);
     }
   }
 
@@ -140,7 +155,7 @@ export function createSeriesWorker(token) {
   return {
     download: (ctx, episode) => request(ctx, { kind: 'episode', episode: episode.number, url: episode.ref }),
     catalog: ctx => request(ctx, { kind: 'catalog', url: ctx.url }),
-    claim, receive, receiveCatalog, fail,
+    claim, isActive, receive, receiveCatalog, fail,
   };
 }
 

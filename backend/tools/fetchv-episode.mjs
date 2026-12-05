@@ -7,9 +7,13 @@ import { pathToFileURL } from 'node:url';
 
 function episodeURL(pageAddress) {
 const target = new URL(pageAddress);
-if (target.protocol !== 'https:' || target.username || target.password || target.port || target.search ||
-    !((target.hostname === 'minidiziizle.com' && /^\/bolum\/[a-z0-9-]+-\d+-bolum\/?$/.test(target.pathname)) ||
-      (target.hostname === 'shortizle.com' && /^\/watch\/[a-z0-9-]+\/1\/\d+\/?$/.test(target.pathname)))) {
+const dramaEpisode = target.hostname === 'dramadizilerim1.com' && /^\/izle\/[a-z0-9-]+\/?$/.test(target.pathname) &&
+  (!target.search || (target.searchParams.size === 2 && target.searchParams.get('s') === '1' &&
+    /^[1-9]\d*$/.test(target.searchParams.get('e') ?? '')));
+const pathEpisode = !target.search &&
+  ((target.hostname === 'minidiziizle.com' && /^\/bolum\/[a-z0-9-]+-\d+-bolum\/?$/.test(target.pathname)) ||
+    (target.hostname === 'shortizle.com' && /^\/watch\/[a-z0-9-]+\/1\/\d+\/?$/.test(target.pathname)));
+if (target.protocol !== 'https:' || target.username || target.password || target.port || !(dramaEpisode || pathEpisode)) {
   throw new Error('Desteklenen sitelerden birinin bölüm adresi gerekli.');
 }
 return target;
@@ -159,6 +163,11 @@ async function run(context, target, mode, expectedEpisode) {
   const loaded = new URL(source.url());
   if (loaded.origin !== target.origin || loaded.pathname.replace(/\/$/, '') !== target.pathname.replace(/\/$/, '')) {
     throw new Error('Oynatıcı aynı bölümün sayfasında kalmadı.');
+  }
+  if (target.hostname === 'dramadizilerim1.com' &&
+      (Number(loaded.searchParams.get('s') ?? 1) !== 1 ||
+        Number(loaded.searchParams.get('e') ?? 1) !== Number(target.searchParams.get('e') ?? 1))) {
+    throw new Error('Oynatıcı istenen sezon ve bölümde kalmadı.');
   }
   const episodePattern = expectedEpisode && new RegExp('(?:^|[\\s(])' + expectedEpisode + '\\. bölüm(?:\\b|\\s|$)', 'iu');
   const pageTitle = await source.title();

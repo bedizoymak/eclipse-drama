@@ -1,5 +1,6 @@
 import { execFile, fork } from 'node:child_process';
 import { openAsBlob } from 'node:fs';
+import { once } from 'node:events';
 import { appendFile, mkdtemp, rm, realpath, copyFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -20,9 +21,10 @@ if (!token || !extension || (endpoint.protocol !== 'https:' && !['127.0.0.1','lo
   throw new Error('SERIES_WORKER_TOKEN, SERIES_FETCHV_DIR ve bir HTTPS sunucu adresi gerekiyor.');
 }
 
-async function request(route, { lease, body, headers = {} } = {}) {
+async function request(route, { lease, body, headers = {}, signal } = {}) {
+  const timeout = AbortSignal.timeout(body instanceof Blob ? 100_000 : 15_000);
   const response = await fetch(new URL(route, endpoint), {
-    method: 'POST', redirect: 'error', signal: AbortSignal.timeout(body instanceof Blob ? 100_000 : 15_000),
+    method: 'POST', redirect: 'error', signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
     headers: { authorization: 'Bearer ' + token, ...headers, ...(lease ? { 'x-worker-lease': lease } : {}) }, body,
   });
   if (!response.ok) {
@@ -53,7 +55,20 @@ async function log(message) {
 
 let browserSession;
 let browserLastUsed = 0;
-async function downloadReusingBrowser(task, dir, env) {
+async function closeBrowser(child) {
+  if (browserSession?.child === child) browserSession = null;
+  if (child.exitCode !== null || child.signalCode !== null) return;
+  const exited = once(child, 'exit', { signal: AbortSignal.timeout(3000) });
+  if (child.connected) child.disconnect();
+  try { await exited; } catch {
+    if (child.exitCode !== null || child.signalCode !== null) return;
+    if (process.platform === 'win32') await exec('taskkill.exe', ['/PID', String(child.pid), '/T', '/F'], { windowsHide: true }).catch(() => child.kill());
+    else child.kill();
+  }
+}
+
+async function downloadWithBrowser(task, dir, env, signal) {
+  signal.throwIfAborted();
   if (!browserSession || !browserSession.child.connected) {
     const spool = await mkdtemp(path.join(tmpdir(), 'eclipse-browser-session-'));
     const child = fork(browserWorker, ['--worker'], {
@@ -71,12 +86,14 @@ async function downloadReusingBrowser(task, dir, env) {
       child.off('message', message);
       child.off('exit', exit);
       child.off('error', exit);
+      signal.removeEventListener('abort', abort);
       if (error) reject(error); else resolve(value);
     }
     function message(response) {
       if (response.id === id) finish(response.error && new Error(response.error), response.result);
     }
     function exit() { finish(new Error('FetchV tarayıcı işlemi kapandı.')); }
+    function abort() { finish(signal.reason); }
     const timer = setTimeout(() => {
       finish(new Error('FetchV tarayıcı işlemi zaman aşımına uğradı.'));
       if (child.connected) child.disconnect();
@@ -84,32 +101,60 @@ async function downloadReusingBrowser(task, dir, env) {
     child.on('message', message);
     child.once('exit', exit);
     child.once('error', exit);
+    signal.addEventListener('abort', abort, { once: true });
+    if (signal.aborted) { abort(); return; }
     child.send({ kind: 'episode', id, url: task.url, episode: task.episode }, error => {
       if (error) finish(error);
     });
-  }).finally(() => { browserLastUsed = Date.now(); });
+  }).finally(async () => {
+    browserLastUsed = Date.now();
+    if (signal.aborted) await closeBrowser(child);
+  });
+  signal.throwIfAborted();
   const file = await realpath(result.file);
   if (path.dirname(file) !== await realpath(spool) || !/\.mp4$/i.test(file)) throw Error('Invalid worker result.');
   const destination = path.join(dir, path.basename(file));
   try { await copyFile(file, destination); }
-  finally { await rm(file, { force: true }).catch(() => {}); }
+  finally {
+    await rm(file, { force: true }).catch(() => {});
+    if (process.env.SERIES_REUSE_BROWSER !== '1') await closeBrowser(child);
+  }
   return { ...result, file: destination };
+}
+
+async function watchLease(task, route, controller, done) {
+  try {
+    while (!done.aborted) {
+      await delay(750, undefined, { signal: done });
+      try {
+        const { active } = await request(route + '/active', { lease: task.lease, signal: done });
+        if (active === false) {
+          controller.abort(new Error('İş iptal edildi veya görev süresi doldu.'));
+          return;
+        }
+      } catch { /* A transient connection failure does not revoke the lease. */ }
+    }
+  } catch { /* The task finished. */ }
 }
 
 async function run(task) {
   const dir = await mkdtemp(path.join(tmpdir(), 'eclipse-series-episode-'));
   const route = '/series-worker/' + encodeURIComponent(task.id);
+  const controller = new AbortController();
+  const { signal } = controller;
+  const finished = new AbortController();
+  const watcher = watchLease(task, route, controller, finished.signal);
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
     /^(?:PATH|PATHEXT|SYSTEMROOT|WINDIR|SYSTEMDRIVE|TEMP|TMP|TMPDIR|USERPROFILE|HOME|LOCALAPPDATA|APPDATA|DISPLAY|WAYLAND_DISPLAY|XDG_RUNTIME_DIR|PLAYWRIGHT_BROWSERS_PATH)$/i.test(key)));
   try {
     if (task.kind === 'catalog') {
-      const html = await fetchSeriesHTML(task.url);
+      const html = await fetchSeriesHTML(task.url, signal);
       const catalog = seriesFromHtml(html, task.url);
       let cover;
       if (catalog.coverUrl) {
         try {
           const origin = new URL(task.url).origin;
-          const result = await safeFetch(catalog.coverUrl, { maxBytes: 3 * 1024 * 1024, validateTarget(url) {
+          const result = await safeFetch(catalog.coverUrl, { signal, maxBytes: 3 * 1024 * 1024, validateTarget(url) {
             if (url.origin !== origin) throw Error('Dış kapak yönlendirmesi.');
           } });
           if (result.res.ok && /^image\/(?:jpeg|png|webp)\b/i.test(result.res.headers.get('content-type') || '')) {
@@ -117,33 +162,34 @@ async function run(task) {
           }
         } catch { /* server uses the first video frame */ }
       }
-      await request(route + '/catalog', { lease: task.lease, body: JSON.stringify({ html, cover }),
+      await request(route + '/catalog', { signal, lease: task.lease, body: JSON.stringify({ html, cover }),
         headers: { 'content-type': 'application/json' } });
       await log('Katalog aktarıldı · ' + catalog.episodes.length + ' bölüm');
       return;
     }
-    if (task.kind !== 'episode' || !(await robotsAllows(task.url))) {
+    if (task.kind !== 'episode' || !(await robotsAllows(task.url, signal))) {
       throw new ApiError(422, 'NOT_AUTHORIZED', 'Bölüm adresi otomatik erişime kapalı.');
     }
     const browserEnv = { ...env, FETCHV_EXTENSION: path.resolve(extension), FETCHV_DOWNLOAD_DIR: dir,
         FETCHV_EXPECT_EPISODE: String(task.episode), FETCHV_REQUIRE_SOURCE: '1',
         ...(process.env.FETCHV_SHORTIZLE_PROFILE ? { FETCHV_SHORTIZLE_PROFILE: process.env.FETCHV_SHORTIZLE_PROFILE } : {}),
         FETCHV_HEADLESS: process.env.SERIES_HEADLESS === '1' ? '1' : '0' };
-    const result = process.env.SERIES_REUSE_BROWSER === '1' ? await downloadReusingBrowser(task, dir, browserEnv)
-      : JSON.parse((await exec(process.execPath, [browserWorker, task.url], {
-      env: browserEnv,
-      timeout: 110_000, windowsHide: true, maxBuffer: 128 * 1024,
-    })).stdout);
+    const result = await downloadWithBrowser(task, dir, browserEnv, signal);
     const file = await realpath(result.file);
     if (path.dirname(file) !== await realpath(dir) || !/\.mp4$/i.test(file)) throw Error('Invalid worker result.');
     const blob = await openAsBlob(file);
     if (blob.size > 90 * 1024 * 1024) throw Object.assign(new Error('Size limit.'), { code: 'TOO_LARGE' });
-    await request(route + '/video', { lease: task.lease, body: blob, headers: {
+    await request(route + '/video', { signal, lease: task.lease, body: blob, headers: {
       'content-type': 'application/octet-stream', 'x-video-duration': String(result.duration),
       'x-source-match': result.matchingMethod,
     } });
     await log('Bölüm ' + task.episode + ' aktarıldı');
   } catch (error) {
+    if (signal.aborted) {
+      if (browserSession) await closeBrowser(browserSession.child);
+      await log('Görev durduruldu · ' + task.url);
+      return;
+    }
     const code = failureCode(error);
     const detail = String(error.stderr || error.message);
     const stage = /görev sekmesi başka|harici yönlendirme/i.test(detail) ? 'FETCHV_TASK_REDIRECT' :
@@ -158,6 +204,8 @@ async function run(task) {
       if (reportError.status !== 409) console.error(reportError.message);
     }
   } finally {
+    finished.abort();
+    await watcher;
     await rm(dir, { recursive: true, force: true }).catch(() => {});
   }
 }

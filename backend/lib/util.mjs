@@ -60,7 +60,7 @@ export async function assertFetchableHost(host) {
 export const UA = 'EclipseDramaImporter/1.0 (+personal use; respects robots.txt)';
 
 /** fetch with timeout, size cap, manual redirects (host re-validated), identifying User-Agent. */
-export async function safeFetch(url, { timeoutMs = 20000, maxBytes = 5 * 1024 * 1024, headers = {}, asBuffer = true, validateTarget } = {}) {
+export async function safeFetch(url, { timeoutMs = 20000, maxBytes = 5 * 1024 * 1024, headers = {}, asBuffer = true, validateTarget, signal } = {}) {
   let current = url;
   for (let hop = 0; hop < 5; hop++) {
     const u = new URL(current);
@@ -68,7 +68,8 @@ export async function safeFetch(url, { timeoutMs = 20000, maxBytes = 5 * 1024 * 
     if (!/^https?:$/.test(u.protocol)) throw new ApiError(422, 'UNSUPPORTED_SOURCE', 'Only http(s) URLs are supported.');
     if (isBlockedHost(u.hostname)) throw new ApiError(422, 'NOT_AUTHORIZED', 'This host serves content from commercial short-drama apps without a license; it cannot be imported.');
     await assertFetchableHost(u.hostname);
-    const res = await fetch(current, { redirect: 'manual', signal: AbortSignal.timeout(timeoutMs), headers: { 'user-agent': UA, accept: '*/*', ...headers } });
+    const timeout = AbortSignal.timeout(timeoutMs);
+    const res = await fetch(current, { redirect: 'manual', signal: signal ? AbortSignal.any([signal, timeout]) : timeout, headers: { 'user-agent': UA, accept: '*/*', ...headers } });
     if ([301, 302, 303, 307, 308].includes(res.status)) {
       const loc = res.headers.get('location');
       if (!loc) throw new ApiError(422, 'UNREACHABLE', 'Bad redirect.');
@@ -85,14 +86,14 @@ export async function safeFetch(url, { timeoutMs = 20000, maxBytes = 5 * 1024 * 
 
 const robotsCache = new Map();
 /** Minimal robots.txt check for our UA / '*'. Returns true when fetching `url` is allowed. */
-export async function robotsAllows(url) {
+export async function robotsAllows(url, signal) {
   const u = new URL(url);
   const key = u.origin;
   let rules = robotsCache.get(key);
   if (!rules) {
     rules = { disallow: [], allow: [] };
     try {
-      const r = await safeFetch(`${u.origin}/robots.txt`, { timeoutMs: 8000, maxBytes: 512 * 1024 });
+      const r = await safeFetch(`${u.origin}/robots.txt`, { signal, timeoutMs: 8000, maxBytes: 512 * 1024 });
       if (r.res.status === 200) {
         let applies = false, seenAgent = false;
         for (const raw of r.body.toString('utf8').split(/\r?\n/)) {
@@ -103,6 +104,7 @@ export async function robotsAllows(url) {
         }
       }
     } catch { /* unreachable robots => treated as allow; page fetch itself will fail if blocked */ }
+    signal?.throwIfAborted();
     robotsCache.set(key, rules);
   }
   const target = u.pathname + u.search;
