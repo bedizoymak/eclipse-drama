@@ -3,14 +3,13 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
-import { ApiError, safeFetch } from './util.mjs'; // robotsAllows kaldırıldı
+import { ApiError, safeFetch } from './util.mjs';
 
 const exec = promisify(execFile);
 const worker = fileURLToPath(new URL('../tools/fetchv-episode.mjs', import.meta.url));
 const MAX_EPISODES = 500;
 
-// Host kontrolü yok artık
-const ENDPOINTS = {};
+// Artık host bazlı endpoint yok, dinamik parse kullanılacak.
 
 const decode = value => String(value || '').replace(/&amp;|&#038;/gi, '&').replace(/&quot;/gi, '"')
  .replace(/&apos;|&#39;|&#039;/gi, "'").replace(/&#8211;/g, '–').replace(/&#8217;/g, '’').trim();
@@ -42,12 +41,18 @@ export function seriesFromHtml(html, address) {
  const url = new URL(seriesURL(address));
  const slug = url.pathname.split('/')[2]; // /dizi/slug veya /izle/slug
   
- // Yeni Regex: /dizi/ veya /izle/ ile başlayan ve slug içeren linkleri bul
- // Örnek: /dizi/eski-sevgilim-artik-ceo/bolum-1
- const episodePattern = new RegExp(`^/${slug}/?(?:bolum-(\\d+)|episode/(\\d+))?/?$`, 'i');
- 
+ console.log('[DEBUG] Parsing series for slug:', slug, 'at:', url.href);
+
  const episodes = new Map();
  
+ // 1. Durum: /dizi/slug/bolum-X veya /dizi/slug/X şeklinde linkler
+ // Örnek: /dizi/eski-sevgilim-artik-ceo/1
+ const patternCatalog = new RegExp(`^/${slug}/?(\\d+)$`, 'i');
+ 
+ // 2. Durum: /izle/slug/bolum-X veya /izle/slug/X şeklinde linkler
+ // Örnek: /izle/eski-sevgilim-artik-ceo/1
+ const patternWatch = new RegExp(`^/${slug}/?(\\d+)$`, 'i');
+
  // Tüm linkleri tara
  for (const [, href] of html.matchAll(/<a\b[^>]*\bhref\s*=\s*["']([^"']+)["']/gi)) {
    let candidate;
@@ -62,34 +67,27 @@ export function seriesFromHtml(html, address) {
    // Path'i normalize et
    const cleanPath = candidate.pathname.replace(/\/?$/, '');
    
-   // Bölüm numarasını çıkar
    let number = null;
    
-   // 1. Durum: /dizi/slug/bolum-X şeklinde linkler
-   const matchBolum = cleanPath.match(new RegExp(`^/${slug}/bolum-(\\d+)$`, 'i'));
-   if (matchBolum) {
-     number = Number(matchBolum[1]);
+   // Katalog linki mi? (/dizi/slug/1)
+   const matchCatalog = cleanPath.match(patternCatalog);
+   if (matchCatalog) {
+     number = Number(matchCatalog[1]);
    }
    
-   // 2. Durum: /dizi/slug/1 veya /izle/slug/1 şeklinde linkler (kısa linkler)
+   // İzle linki mi? (/izle/slug/1)
    if (number === null) {
-     const matchShort = cleanPath.match(new RegExp(`^/${slug}/(\\d+)$`, 'i'));
-     if (matchShort) {
-       number = Number(matchShort[1]);
+     const matchWatch = cleanPath.match(patternWatch);
+     if (matchWatch) {
+       number = Number(matchWatch[1]);
      }
    }
    
-   // 3. Durum: /izle/slug-bolum-x şeklinde linkler
-   if (number === null) {
-     const matchIzle = cleanPath.match(new RegExp(`^/${slug}-bolum-(\\d+)$`, 'i'));
-     if (matchIzle) {
-       number = Number(matchIzle[1]);
-     }
-   }
-   
+   // Bölüm numarası bulundu mu?
    if (number && number >= 1 && number <= MAX_EPISODES) {
      const ref = candidate.origin + candidate.pathname;
      episodes.set(number, { number, season: 1, title: 'Bölüm ' + number, ref });
+     console.log('[DEBUG] Found episode:', number, 'at:', ref);
    }
  }
 
@@ -112,7 +110,7 @@ export function seriesFromHtml(html, address) {
 
  // En az 1 bölüm varsa devam et
  if (!ordered.length) {
-   throw new ApiError(422, 'INCOMPLETE_SERIES', 'Kaynak sayfanın bölüm bağlantıları bulunamadı.');
+   throw new ApiError(422, 'INCOMPLETE_SERIES', 'Kaynak sayfanın bölüm bağlantıları bulunamadı. Slug: ' + slug);
  }
 
  const heading = html.match(/<h1\b[^>]*>([\s\S]*?)<\/h1>/i)?.[1]?.replace(/<[^>]+>/g, '');
