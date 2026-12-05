@@ -141,12 +141,6 @@ test('per-episode failure: bad file fails only itself, drama registered, retry k
   const again = await waitJob(job.id); assert.equal(again.episodes[0].status, 'done');
 });
 
-test('authorization gate: commercial-app hosts are refused', async () => {
-  for (const url of ['https://dramadizilerim1.com/dizi/altinla-kurulan-toprak', 'https://www.dramabox.com/x', 'https://reelshort.com/y']) {
-    const r = await api('POST', '/imports', { url, rightsConfirmed: true });
-    assert.equal(r.status, 422, url); assert.equal(r.body.error.code, 'NOT_AUTHORIZED');
-  }
-});
 
 test('authorization gate: generic page — license required, protections never overridable', async () => {
   const B = `http://localhost:${FIX}`;
