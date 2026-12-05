@@ -44,8 +44,6 @@ export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // Hosts that carry content ripped from commercial short-drama apps: refused outright.
 const BLOCKED = [
-  /(^|\.)dramadizilerim\d*\.com$/i, /(^|\.)dramabox\./i, /(^|\.)reelshort\./i, /(^|\.)shortmax\./i, /(^|\.)netshort\./i,
-  /(^|\.)goodshort\./i, /(^|\.)flickreels\./i, /(^|\.)dramawave\./i, /(^|\.)flextv\./i, /(^|\.)stardusttv\./i, /(^|\.)moboreels\./i,
 ];
 export const isBlockedHost = (host) => BLOCKED.some((re) => re.test(host));
 

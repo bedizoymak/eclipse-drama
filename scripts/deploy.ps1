@@ -7,7 +7,7 @@
   .\scripts\deploy.ps1 -DryRun            # hicbir sey yapmadan ne yapacagini yazar
   .\scripts\deploy.ps1 -ServerOnly        # sadece sunucuyu guncelle (iOS build alma)
   .\scripts\deploy.ps1 -IosOnly           # sadece Codemagic iOS build'i baslat
-  .\scripts\deploy.ps1 -SkipTests -Yes    # testleri atla, onay sorma
+  .\scripts\deploy.ps1 -RunTests          # testleri de calistir (varsayilan: testler calismaz)
 
 .NOTES
   - Sifre/token yazilmaz. Codemagic icin ortam degiskeni:  $env:CODEMAGIC_TOKEN
@@ -20,7 +20,8 @@ param(
   [string]$Message,
   [switch]$ServerOnly,
   [switch]$IosOnly,
-  [switch]$SkipTests,
+  [switch]$RunTests,     # testleri de calistir (varsayilan: calistirma, hizli dagitim)
+  [switch]$SkipTests,    # eski uyumluluk icin duruyor, artik bir sey yapmaz
   [switch]$NoPush,
   [switch]$Yes,
   [switch]$DryRun,
@@ -106,7 +107,7 @@ if ($IosOnly)    { $backendChanged = $false; $appChanged = $true }
 Write-Host ("   iOS uygulamasi degisti : {0}`n   Sunucu degisti         : {1}" -f $appChanged, $backendChanged)
 
 # ---------------------------------------------------------------- 2. Testler
-if (-not $SkipTests) {
+if ($RunTests) {
   Step 'Testler'
   if ($backendChanged) {
     Push-Location (Join-Path $Repo 'backend')
