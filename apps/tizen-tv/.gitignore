@@ -4,3 +4,4 @@ dist
 .certs
 screenshots-*.png
 e2e-results.json
+out

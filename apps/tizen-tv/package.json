@@ -9,6 +9,7 @@
     "build": "tsc --noEmit && vite build",
     "test": "vitest run",
     "wgt": "node scripts/package.mjs",
+    "wgt:unsigned": "node scripts/package.mjs --unsigned",
     "deploy": "node scripts/deploy.mjs"
   },
   "devDependencies": {
