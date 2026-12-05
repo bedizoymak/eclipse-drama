@@ -1,0 +1,6 @@
+node_modules
+dist
+*.wgt
+.certs
+screenshots-*.png
+e2e-results.json
