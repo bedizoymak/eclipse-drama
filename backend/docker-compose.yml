@@ -3,6 +3,7 @@ services:
   eclipse-drama:
     build: .
     container_name: eclipse-drama
+    init: true
     restart: unless-stopped
     ports: ["127.0.0.1:18095:8080"]
     environment:

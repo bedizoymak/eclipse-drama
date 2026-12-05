@@ -6,6 +6,7 @@
   .\scripts\deploy.ps1 -Message "Ana renk maviye cevrildi"
   .\scripts\deploy.ps1 -DryRun            # hicbir sey yapmadan ne yapacagini yazar
   .\scripts\deploy.ps1 -ServerOnly        # sadece sunucuyu guncelle (iOS build alma)
+  .\scripts\deploy.ps1 -Quick             # degisen backend'i dagit, GitHub push ve iOS build atlanir
   .\scripts\deploy.ps1 -IosOnly           # sadece Codemagic iOS build'i baslat
   .\scripts\deploy.ps1 -RunTests          # testleri de calistir (varsayilan: testler calismaz)
 
@@ -20,6 +21,7 @@ param(
   [string]$Message,
   [switch]$ServerOnly,
   [switch]$IosOnly,
+  [switch]$Quick,
   [switch]$RunTests,     # testleri de calistir (varsayilan: calistirma, hizli dagitim)
   [switch]$SkipTests,    # eski uyumluluk icin duruyor, artik bir sey yapmaz
   [switch]$NoPush,
@@ -65,6 +67,12 @@ $ErrorActionPreference = 'Stop'
 $Repo = Split-Path -Parent $PSScriptRoot
 Set-Location $Repo
 $Marker = Join-Path $PSScriptRoot '.last-deploy'
+$ServerMarker = "$Marker-server"
+if ($Quick) {
+  if ($IosOnly) { throw '-Quick ve -IosOnly birlikte kullanilamaz.' }
+  $NoPush = $true
+  $IncludePaths = @('backend', 'scripts', '.gitignore')
+}
 
 function Step($t)  { Write-Host "`n=== $t" -ForegroundColor Cyan }
 function Ok($t)    { Write-Host "  [OK] $t" -ForegroundColor Green }
@@ -131,12 +139,17 @@ if ($status) { $status | ForEach-Object { Write-Host "   $_" } } else { Write-Ho
 if ($skipped) { Warn 'Su dosyalar bilerek ATLANDI (commit/sunucu disi liste):'; $skipped | ForEach-Object { Write-Host "   $_" -ForegroundColor DarkYellow } }
 
 $lastDeployed = if (Test-Path $Marker) { (Get-Content $Marker -Raw).Trim() } else { $null }
+$lastServer = if (Test-Path $ServerMarker) { (Get-Content $ServerMarker -Raw).Trim() } else { $lastDeployed }
 $changedSince = if ($lastDeployed) { @(GitC diff --name-only "$lastDeployed..HEAD") } else { @() }
+$serverChangedSince = if ($lastServer -eq $lastDeployed) { $changedSince }
+  elseif ($lastServer) { @(GitC diff --name-only "$lastServer..HEAD") }
 $changedWorking = @(GitC status --porcelain -- @pathspec | ForEach-Object { $_.Substring(3).Trim('"') })
 $allChanged = @($changedSince) + $changedWorking
+$serverChanged = @($serverChangedSince) + $changedWorking
 $appChanged     = [bool]($allChanged -match '^(app/|codemagic\.yaml)') -or (-not $lastDeployed)
-$backendChanged = [bool]($allChanged -match '^backend/') -or (-not $lastDeployed)
-$sttChanged     = [bool]($allChanged -match '^backend/stt/') -or (-not $lastDeployed)
+$backendChanged = [bool]($serverChanged -match '^backend/') -or (-not $lastServer)
+$sttChanged     = [bool]($serverChanged -match '^backend/stt/') -or (-not $lastServer)
+if ($Quick)      { $appChanged = $false }
 if ($ServerOnly) { $appChanged = $false; $backendChanged = $true }
 if ($IosOnly)    { $backendChanged = $false; $appChanged = $true }
 Write-Host ("   iOS uygulamasi degisti : {0}`n   Sunucu degisti         : {1}" -f $appChanged, $backendChanged)
@@ -204,14 +217,14 @@ if ($backendChanged) {
 
   Step 'Saglik kontrolu'
   if (-not $DryRun) {
-    Start-Sleep -Seconds 6
-    $h = ssh $SshHost "curl -s $ServerHealth"
+    $healthScript = 'for n in $(seq 1 20); do curl -fs --max-time 2 {0} && exit 0; sleep 1; done; exit 1' -f $ServerHealth
+    $h = ssh $SshHost $healthScript
     if ($h -match '"ok":\s*true') { Ok "Sunucu ayakta: $h" } else { Fail "Saglik kontrolu basarisiz: $h" }
   } else { Write-Host '  [dry-run] curl /health' -ForegroundColor DarkGray }
 } else { Write-Host "`n(sunucuda degisiklik yok, atlandi)" -ForegroundColor DarkGray }
 
-if ($backendChanged -and ($ServerOnly -or -not $lastDeployed -or
-    ($allChanged -match '^backend/(lib/(series|util)\.mjs|tools/(series-worker|fetchv-episode)\.mjs)$'))) {
+if ($backendChanged -and ($ServerOnly -or -not $lastServer -or
+    ($serverChanged -match '^backend/(lib/(series|util)\.mjs|tools/(series-worker|fetchv-episode)\.mjs)$'))) {
   RestartSeriesWorker
 }
 
@@ -236,7 +249,10 @@ if ($appChanged) {
 } else { Write-Host "`n(uygulamada degisiklik yok, iOS build atlandi)" -ForegroundColor DarkGray }
 
 # ---------------------------------------------------------------- 7. Isaretle
-if (-not $DryRun) { Set-Content -Path $Marker -Value $head }
+if (-not $DryRun) {
+  if ($backendChanged) { Set-Content -Path $ServerMarker -Value $head }
+  if (-not ($Quick -or $ServerOnly)) { Set-Content -Path $Marker -Value $head }
+}
 Step 'Bitti'
 Write-Host "  Son dagitilan commit: $($head.Substring(0,7))" -ForegroundColor Green
 PauseEnd
