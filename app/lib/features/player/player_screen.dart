@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:clock/clock.dart';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import 'package:video_player/video_player.dart';
@@ -9,6 +10,10 @@ import '../../app/app_runtime.dart';
 import '../../core/api/models.dart';
 import '../../core/i18n/app_strings.dart';
 import '../../theme/eclipse_theme.dart';
+import '../tv/tv_remote.dart';
+import '../tv/tv_screen.dart';
+import 'hold_seek.dart';
+import 'seek_bar.dart';
 
 /// Full-screen vertical episode feed: swipe up/down to change episode,
 /// auto-advances when an episode ends, preloads the next episode, and
@@ -62,6 +67,39 @@ class _EpisodeSession extends ChangeNotifier {
   }
 }
 
+/// One press-and-hold seek in progress (see hold_seek.dart for the curve).
+class _Hold {
+  _Hold({
+    required this.forward,
+    required this.controller,
+    required this.wasPlaying,
+    required this.baseSpeed,
+    required this.startPos,
+  }) : target = startPos;
+
+  final bool forward;
+  final VideoPlayerController controller;
+  final bool wasPlaying;
+  final double baseSpeed;
+  final Duration startPos;
+  final Stopwatch watch = clock.stopwatch()..start();
+  Timer? timer;
+  double rate = kHoldMinRate;
+  double appliedRate = 0;
+  Duration target;
+  bool seeking = false;
+  bool clamped = false;
+
+  double get seconds => watch.elapsedMicroseconds / 1e6;
+
+  /// Rewind target for the current hold time, clamped to the episode start.
+  Duration rewindTarget() {
+    final back = Duration(microseconds: (holdDistance(seconds) * 1e6).round());
+    final t = startPos - back;
+    return t < Duration.zero ? Duration.zero : t;
+  }
+}
+
 class _PlayerScreenState extends State<PlayerScreen>
     with WidgetsBindingObserver {
   late final PageController pageController;
@@ -71,11 +109,13 @@ class _PlayerScreenState extends State<PlayerScreen>
   bool overlayVisible = true;
   Timer? overlayTimer;
   double speed = 1.0;
-  // Press-and-hold on the right half: 1.25x -> 1.5x -> 1.75x -> 2x, release restores.
-  static const boostSteps = [1.25, 1.5, 1.75, 2.0];
-  Timer? boostTimer;
-  double? boostBase;
-  double? boostSpeed;
+  // Press-and-hold: right half fast-forwards, left half rewinds, same curve.
+  _Hold? hold;
+  // True while a finger is on the progress bar (it must not start a hold).
+  bool barPointerDown = false;
+  AppRuntime? _runtime;
+  // A forward hold stops this far before the end so it never auto-advances.
+  static const holdEndGuard = Duration(milliseconds: 600);
   bool subsOn = true;
   static const speeds = [1.0, 1.25, 1.5, 2.0];
   Timer? progressTimer;
@@ -105,6 +145,8 @@ class _PlayerScreenState extends State<PlayerScreen>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    // Kept so the last position can still be saved from dispose().
+    _runtime = AppRuntimeScope.maybeOf(context);
     if (!initialized) {
       initialized = true;
       _activate(index);
@@ -114,6 +156,7 @@ class _PlayerScreenState extends State<PlayerScreen>
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state != AppLifecycleState.resumed) {
+      _holdEnd();
       sessions[feed[index].episodeId]?.controller?.pause();
       _saveProgress();
     }
@@ -124,7 +167,8 @@ class _PlayerScreenState extends State<PlayerScreen>
     WidgetsBinding.instance.removeObserver(this);
     progressTimer?.cancel();
     overlayTimer?.cancel();
-    boostTimer?.cancel();
+    hold?.timer?.cancel();
+    hold = null;
     _saveProgress();
     for (final s in sessions.values) {
       s.dispose();
@@ -140,10 +184,9 @@ class _PlayerScreenState extends State<PlayerScreen>
       );
 
   void _saveProgress() {
-    if (!mounted) return;
     final controller = sessions[feed[index].episodeId]?.controller;
     if (controller == null || !controller.value.isInitialized) return;
-    AppRuntimeScope.maybeOf(context)?.saveProgress(
+    _runtime?.saveProgress(
       dramaId: widget.dramaId,
       episodeId: feed[index].episodeId,
       positionMs: controller.value.position.inMilliseconds,
@@ -176,8 +219,9 @@ class _PlayerScreenState extends State<PlayerScreen>
       final c = entry.value.controller;
       if (c == null || !c.value.isInitialized) continue;
       final active = entry.key == feed[index].episodeId;
+      if (active && hold != null) continue; // the hold owns the active player
       if (active && !c.value.isPlaying && !entry.value.ended) {
-        c.setPlaybackSpeed(boostSpeed ?? speed);
+        c.setPlaybackSpeed(speed);
         c.play();
       } else if (!active && c.value.isPlaying) {
         c.pause();
@@ -300,6 +344,7 @@ class _PlayerScreenState extends State<PlayerScreen>
   void _onTick(_EpisodeSession s) {
     final c = s.controller;
     if (!mounted || s.disposed || c == null || s.ended) return;
+    if (hold?.controller == c) return; // a hold clamps at the end itself
     final v = c.value;
     if (!v.isInitialized || v.duration == Duration.zero) return;
     final finished =
@@ -366,31 +411,95 @@ class _PlayerScreenState extends State<PlayerScreen>
     });
   }
 
-  void _applySpeed(double v) {
-    sessions[feed[index].episodeId]?.controller?.setPlaybackSpeed(v);
+  /// Starts a press-and-hold seek on the active episode.
+  ///
+  /// Forward plays at the ramping rate. iOS (AVPlayer via video_player) cannot
+  /// play backwards at a variable rate — negative speeds are rejected — so
+  /// rewind pauses and issues controlled seeks to `start - ∫rate dt`, which
+  /// moves back through the episode at exactly the same speed curve.
+  void _holdStart({required bool forward}) {
+    final c = sessions[feed[index].episodeId]?.controller;
+    if (hold != null || c == null || !c.value.isInitialized) return;
+    final h = _Hold(
+      forward: forward,
+      controller: c,
+      wasPlaying: c.value.isPlaying,
+      baseSpeed: speed,
+      startPos: c.value.position,
+    );
+    hold = h;
+    if (forward) {
+      h.appliedRate = kHoldMinRate;
+      c.setPlaybackSpeed(kHoldMinRate);
+      if (!c.value.isPlaying) c.play();
+    } else if (c.value.isPlaying) {
+      c.pause();
+    }
+    h.timer = Timer.periodic(
+        const Duration(milliseconds: 25), (_) => _holdTick(h));
+    setState(() {});
   }
 
-  void _boostStart() {
-    boostTimer?.cancel();
-    boostBase = speed;
-    var step = 0;
-    setState(() => boostSpeed = boostSteps[0]);
-    _applySpeed(boostSteps[0]);
-    boostTimer = Timer.periodic(const Duration(milliseconds: 900), (t) {
-      if (step >= boostSteps.length - 1) return t.cancel();
-      step++;
-      if (!mounted) return;
-      setState(() => boostSpeed = boostSteps[step]);
-      _applySpeed(boostSteps[step]);
-    });
+  void _holdTick(_Hold h) {
+    if (!mounted || hold != h) return;
+    final c = h.controller;
+    h.rate = holdRate(h.seconds);
+    if (h.forward) {
+      final endGuard = c.value.duration - holdEndGuard;
+      if (!h.clamped && c.value.position >= endGuard) {
+        h.clamped = true; // stop at the end of the episode
+        c.pause();
+        c.seekTo(endGuard);
+      } else if (!h.clamped && (h.rate - h.appliedRate).abs() >= 0.005) {
+        h.appliedRate = h.rate;
+        c.setPlaybackSpeed(h.rate);
+      }
+    } else {
+      h.target = h.rewindTarget();
+      // One seek in flight at a time; each new seek aims at where the curve
+      // says we should be now, so slow seeks never make rewind fall behind.
+      if (!h.seeking && !h.clamped) {
+        h.seeking = true;
+        if (h.target == Duration.zero) h.clamped = true;
+        c.seekTo(h.target).whenComplete(() => h.seeking = false);
+      }
+    }
+    setState(() {});
   }
 
-  void _boostEnd() {
-    boostTimer?.cancel();
-    if (boostSpeed == null) return;
-    final base = boostBase ?? speed;
-    if (mounted) setState(() => boostSpeed = null);
-    _applySpeed(base);
+  /// Ends the hold: stops seeking at the position reached and restores the
+  /// previous playback speed and playing / paused state.
+  Future<void> _holdEnd() async {
+    final h = hold;
+    if (h == null) return;
+    h.timer?.cancel();
+    hold = null;
+    final c = h.controller;
+    try {
+      if (!h.forward) await c.seekTo(h.rewindTarget());
+      await c.setPlaybackSpeed(h.baseSpeed);
+      if (h.wasPlaying && !c.value.isPlaying) await c.play();
+      if (!h.wasPlaying && c.value.isPlaying) await c.pause();
+    } catch (_) {
+      // Controller was disposed meanwhile (episode changed); nothing to restore.
+    }
+    if (mounted) setState(() {});
+  }
+
+  /// Hands the current episode (at the current position) to the TV app and
+  /// pauses it here; the TV streams it itself.
+  Future<void> _playOnTv() async {
+    final c = sessions[feed[index].episodeId]?.controller;
+    final pos = c != null && c.value.isInitialized ? c.value.position.inMilliseconds : 0;
+    await _holdEnd();
+    await c?.pause();
+    _saveProgress();
+    if (!mounted) return;
+    await openTvScreen(context,
+        request: TvPlayRequest(
+            dramaId: widget.dramaId,
+            episodeId: feed[index].episodeId,
+            positionMs: pos));
   }
 
   void _cycleSpeed() {
@@ -413,13 +522,13 @@ class _PlayerScreenState extends State<PlayerScreen>
             child: GestureDetector(
               behavior: HitTestBehavior.translucent,
               onLongPressStart: (d) {
-                if (d.localPosition.dx >
-                    MediaQuery.of(context).size.width / 2) {
-                  _boostStart();
-                }
+                if (barPointerDown) return; // the progress bar has this touch
+                _holdStart(
+                    forward: d.localPosition.dx >
+                        MediaQuery.of(context).size.width / 2);
               },
-              onLongPressEnd: (_) => _boostEnd(),
-              onLongPressCancel: _boostEnd,
+              onLongPressEnd: (_) => _holdEnd(),
+              onLongPressCancel: _holdEnd,
               child: PageView.builder(
                 controller: pageController,
                 scrollDirection: Axis.vertical,
@@ -437,6 +546,7 @@ class _PlayerScreenState extends State<PlayerScreen>
                     enableNativeVideo: widget.enableNativeVideo,
                     subsOn: subsOn,
                     onTap: _showOverlay,
+                    onBarPointer: (down) => barPointerDown = down,
                     onRetry: () {
                       session.error = null;
                       _prepare(session);
@@ -446,26 +556,49 @@ class _PlayerScreenState extends State<PlayerScreen>
               ),
             ),
           ),
-          if (boostSpeed != null)
+          if (hold != null)
             Positioned(
-                top: 0,
-                left: 0,
-                right: 0,
-                child: SafeArea(
-                    child: Center(
-                        child: IgnorePointer(
-                            child: Container(
-                  margin: const EdgeInsets.only(top: 12),
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-                  decoration: BoxDecoration(
-                      color: Colors.black54,
-                      borderRadius: BorderRadius.circular(18)),
-                  child: Text(
-                      '>> ${boostSpeed!.toStringAsFixed(boostSpeed! * 4 == (boostSpeed! * 4).roundToDouble() && boostSpeed! % 0.5 == 0 ? 1 : 2)}x',
-                      style: const TextStyle(
-                          color: Colors.white, fontWeight: FontWeight.w800)),
-                ))))),
+              top: 0,
+              left: 0,
+              right: 0,
+              child: SafeArea(
+                child: Center(
+                  child: IgnorePointer(
+                    child: Container(
+                      margin: const EdgeInsets.only(top: 12),
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 14, vertical: 6),
+                      decoration: BoxDecoration(
+                          color: Colors.black54,
+                          borderRadius: BorderRadius.circular(18)),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            '${hold!.forward ? '▶▶' : '◀◀'} '
+                            '${formatHoldRate(hold!.rate)}',
+                            key: const Key('player-hold-rate'),
+                            style: const TextStyle(
+                                color: Colors.white,
+                                fontWeight: FontWeight.w800),
+                          ),
+                          Text(
+                            formatClock(hold!.forward
+                                ? hold!.controller.value.position
+                                : hold!.target),
+                            key: const Key('player-hold-time'),
+                            style: const TextStyle(
+                                color: Colors.white70,
+                                fontSize: 12,
+                                fontFeatures: [FontFeature.tabularFigures()]),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
           SafeArea(
             child: Stack(
               children: [
@@ -475,6 +608,16 @@ class _PlayerScreenState extends State<PlayerScreen>
                   child: IconButton(
                     onPressed: () => Navigator.of(context).pop(),
                     icon: const Icon(Icons.arrow_back, color: Colors.white),
+                  ),
+                ),
+                Positioned(
+                  top: 4,
+                  right: 4,
+                  child: IconButton(
+                    key: const Key('player-cast'),
+                    tooltip: strings.playOnTv,
+                    onPressed: _playOnTv,
+                    icon: const Icon(Icons.cast_rounded, color: Colors.white),
                   ),
                 ),
                 Positioned(
@@ -573,10 +716,12 @@ class _EpisodePage extends StatelessWidget {
     required this.enableNativeVideo,
     required this.onRetry,
     required this.onTap,
+    this.onBarPointer,
     this.subsOn = true,
     super.key,
   });
 
+  final ValueChanged<bool>? onBarPointer;
   final bool subsOn;
   final _EpisodeSession session;
   final AppStrings strings;
@@ -669,15 +814,9 @@ class _EpisodePage extends StatelessWidget {
                 left: 0,
                 right: 0,
                 bottom: 0,
-                child: VideoProgressIndicator(
-                  controller,
-                  allowScrubbing: true,
-                  padding: const EdgeInsets.only(top: 14),
-                  colors: const VideoProgressColors(
-                    playedColor: EclipseColors.primary,
-                    bufferedColor: Colors.white24,
-                    backgroundColor: Colors.white12,
-                  ),
+                child: SeekBar(
+                  controller: controller,
+                  onPointerActive: onBarPointer,
                 ),
               ),
             Center(child: _status()),

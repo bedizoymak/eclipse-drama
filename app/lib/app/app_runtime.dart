@@ -6,6 +6,7 @@ import '../core/api/api_client.dart';
 import '../core/api/models.dart';
 import '../core/cache/video_cache.dart';
 import '../core/i18n/app_strings.dart';
+import '../features/tv/tv_remote.dart';
 
 class AppRuntime extends ChangeNotifier {
   AppRuntime({
@@ -30,6 +31,10 @@ class AppRuntime extends ChangeNotifier {
   final Duration autoRefreshInterval;
   Timer? _autoRefresh;
   bool _disposed = false;
+
+  /// Phone -> Samsung TV remote (created on first use).
+  TvRemote get tv => _tv ??= TvRemote();
+  TvRemote? _tv;
 
   String localeCode;
   AppConfig config = const AppConfig();
@@ -95,6 +100,7 @@ class AppRuntime extends ChangeNotifier {
   void dispose() {
     _disposed = true;
     _autoRefresh?.cancel();
+    _tv?.dispose();
     super.dispose();
   }
 
