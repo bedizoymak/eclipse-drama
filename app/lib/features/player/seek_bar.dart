@@ -6,7 +6,7 @@ import 'package:video_player/video_player.dart';
 import '../../theme/eclipse_theme.dart';
 import 'hold_seek.dart';
 
-/// The red episode progress bar, made seekable.
+/// The episode progress bar, made seekable (with a grab handle).
 ///
 /// It looks exactly like the previous `VideoProgressIndicator` (same two
 /// stacked `LinearProgressIndicator`s and colours). Touch or drag it left or
@@ -120,6 +120,37 @@ class SeekBarState extends State<SeekBar> {
                     builder: (context, value, _) => _bars(value),
                   ),
                 ),
+                // Grab handle at the current position (bigger while dragging).
+                ValueListenableBuilder<VideoPlayerValue>(
+                  valueListenable: _c,
+                  builder: (context, value, _) {
+                    final d = value.duration.inMilliseconds;
+                    final f = (dragFraction ??
+                            (d == 0 ? 0.0 : value.position.inMilliseconds / d))
+                        .clamp(0.0, 1.0);
+                    final size = dragFraction != null ? 20.0 : 13.0;
+                    final barH = dragFraction != null ? 6.0 : 4.0;
+                    return Positioned(
+                      left: f * width - size / 2,
+                      bottom: barH / 2 - size / 2,
+                      child: IgnorePointer(
+                        child: Container(
+                          key: const Key('player-seekbar-thumb'),
+                          width: size,
+                          height: size,
+                          decoration: BoxDecoration(
+                            color: SeekBar.colors.playedColor,
+                            shape: BoxShape.circle,
+                            border: Border.all(color: Colors.white, width: 2),
+                            boxShadow: const [
+                              BoxShadow(color: Colors.black54, blurRadius: 4),
+                            ],
+                          ),
+                        ),
+                      ),
+                    );
+                  },
+                ),
                 if (dragFraction != null)
                   Positioned(
                     left: (dragFraction! * width - 48).clamp(0.0,
@@ -169,10 +200,13 @@ class SeekBarState extends State<SeekBar> {
                 .fold<int>(0, math.max) /
             duration;
     final played = dragFraction ?? (duration == 0 ? 0.0 : position / duration);
+    final barH = dragFraction != null ? 6.0 : 4.0;
     return Stack(
       fit: StackFit.passthrough,
       children: [
         LinearProgressIndicator(
+          minHeight: barH,
+          borderRadius: BorderRadius.circular(3),
           value: maxBuffering.clamp(0.0, 1.0),
           valueColor:
               AlwaysStoppedAnimation<Color>(SeekBar.colors.bufferedColor),
@@ -180,6 +214,8 @@ class SeekBarState extends State<SeekBar> {
         ),
         LinearProgressIndicator(
           key: const Key('player-seekbar-played'),
+          minHeight: barH,
+          borderRadius: BorderRadius.circular(3),
           value: played.clamp(0.0, 1.0),
           valueColor: AlwaysStoppedAnimation<Color>(SeekBar.colors.playedColor),
           backgroundColor: Colors.transparent,

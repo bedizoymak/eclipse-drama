@@ -232,4 +232,32 @@ void main() {
     expect(holdLabel(tester), isNull);
     await closePlayer(tester, runtime);
   });
+
+  testWidgets('+10 s button jumps forward, keeps play state and stops before the end',
+      (tester) async {
+    final runtime = await openPlayer(tester);
+    await seekWhilePlaying(tester, const Duration(seconds: 30));
+    await tester.tap(find.byKey(const Key('player-skip-forward')));
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(video.seeks.last.inMilliseconds, closeTo(40000, 300)); // +10 s from ~30 s (playback advanced a few frames)
+    expect(video.playing, isTrue);
+
+    await seekWhilePlaying(tester, total - const Duration(seconds: 3));
+    await tester.tap(find.byKey(const Key('player-skip-forward')));
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(video.seeks.last, total - const Duration(milliseconds: 500));
+    await closePlayer(tester, runtime);
+  });
+
+  testWidgets('progress bar sits above the home indicator, clear of the screen edges',
+      (tester) async {
+    tester.view.padding = const FakeViewPadding(bottom: 34 * 3);
+    final runtime = await openPlayer(tester);
+    final bar = tester.getRect(find.byKey(const Key('player-seekbar')));
+    expect(bar.bottom, lessThanOrEqualTo(844 - 34), reason: 'not in the home-indicator swipe zone');
+    expect(bar.left, greaterThanOrEqualTo(16));
+    expect(bar.right, lessThanOrEqualTo(390 - 16));
+    expect(find.byKey(const Key('player-seekbar-thumb')), findsOneWidget);
+    await closePlayer(tester, runtime);
+  });
 }

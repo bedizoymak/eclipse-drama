@@ -502,6 +502,20 @@ class _PlayerScreenState extends State<PlayerScreen>
             positionMs: pos));
   }
 
+  /// Jumps [by] within the current episode (never past its end), keeping the
+  /// playing / paused state.
+  Future<void> _skip(Duration by) async {
+    final c = sessions[feed[index].episodeId]?.controller;
+    if (c == null || !c.value.isInitialized) return;
+    final total = c.value.duration;
+    final endGuard = total - const Duration(milliseconds: 500);
+    var target = c.value.position + by;
+    if (target > endGuard) target = endGuard;
+    if (target < Duration.zero) target = Duration.zero;
+    _showOverlay();
+    await c.seekTo(target);
+  }
+
   void _cycleSpeed() {
     final next = speeds[(speeds.indexOf(speed) + 1) % speeds.length];
     setState(() => speed = next);
@@ -656,6 +670,14 @@ class _PlayerScreenState extends State<PlayerScreen>
                         const SizedBox(height: 16),
                       ],
                       _ActionButton(
+                        key: const Key('player-skip-forward'),
+                        tooltip: strings.skipForward10,
+                        onPressed: () => _skip(const Duration(seconds: 10)),
+                        icon: const Icon(Icons.forward_10_rounded),
+                        label: strings.skipForward10Short,
+                      ),
+                      const SizedBox(height: 16),
+                      _ActionButton(
                         tooltip: strings.playbackSpeed,
                         onPressed: _cycleSpeed,
                         icon: const Icon(Icons.speed_rounded),
@@ -736,6 +758,7 @@ class _EpisodePage extends StatelessWidget {
       builder: (context, _) {
         final controller = session.controller;
         final ready = controller != null && controller.value.isInitialized;
+        final bottomInset = MediaQuery.of(context).padding.bottom;
         return Stack(
           fit: StackFit.expand,
           children: [
@@ -782,7 +805,7 @@ class _EpisodePage extends StatelessWidget {
               Positioned(
                 left: 12,
                 right: 12,
-                bottom: 64,
+                bottom: 64 + bottomInset,
                 child: IgnorePointer(
                   child: ValueListenableBuilder<VideoPlayerValue>(
                     valueListenable: controller,
@@ -809,11 +832,14 @@ class _EpisodePage extends StatelessWidget {
                   ),
                 ),
               ),
+            // Above the iPhone home indicator and away from the screen edges:
+            // iOS claims horizontal swipes on the bottom edge (app switching)
+            // and the left edge (back), which made the bar impossible to drag.
             if (ready)
               Positioned(
-                left: 0,
-                right: 0,
-                bottom: 0,
+                left: 16,
+                right: 16,
+                bottom: bottomInset + 6,
                 child: SeekBar(
                   controller: controller,
                   onPointerActive: onBarPointer,
@@ -892,6 +918,7 @@ class _ActionButton extends StatelessWidget {
     required this.onPressed,
     required this.icon,
     required this.label,
+    super.key,
   });
 
   final String tooltip;

@@ -54,6 +54,8 @@ class AppStrings {
   String get playbackSpeed => _p('Playback speed', 'Oynatma hızı');
   String get subtitles => _p('Subtitles', 'Altyazı');
   String get episodeList => _p('Episode List', 'Bölüm Listesi');
+  String get skipForward10 => _p('Forward 10 seconds', '10 saniye ileri');
+  String get skipForward10Short => _p('+10 s', '+10 sn');
   String episode(int n) => _p('Episode $n', '$n. Bölüm');
   String episodesReady(int count) => _p('$count ready', '$count bölüm hazır');
   String get favorites => _p('Favorites', 'Favoriler');
