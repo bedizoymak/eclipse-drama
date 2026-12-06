@@ -5,6 +5,8 @@ import '../../core/api/models.dart';
 import '../../theme/eclipse_theme.dart';
 import '../../widgets/poster.dart';
 import '../player/player_screen.dart';
+import '../tv/tv_remote.dart';
+import '../tv/tv_screen.dart';
 
 class DramaDetailScreen extends StatefulWidget {
   const DramaDetailScreen({required this.drama, super.key});
@@ -134,6 +136,22 @@ class _DramaDetailScreenState extends State<DramaDetailScreen> {
                     color: fav ? EclipseColors.primary : null),
               ),
             ],
+          ),
+          const SizedBox(height: 8),
+          OutlinedButton.icon(
+            key: const Key('detail-play-on-tv'),
+            onPressed: target == null
+                ? null
+                : () => openTvScreen(context,
+                    request: TvPlayRequest(
+                      dramaId: drama.dramaId,
+                      episodeId: target.episodeId,
+                      positionMs: resumeEpisode != null ? resume!.positionMs : 0,
+                    )),
+            icon: const Icon(Icons.cast_rounded),
+            label: Text(resumeEpisode != null
+                ? '${strings.playOnTv} · ${resumeEpisode.title}'
+                : strings.playOnTv),
           ),
           if (drama.summary.isNotEmpty) ...[
             const SizedBox(height: 14),

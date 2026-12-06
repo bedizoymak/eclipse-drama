@@ -77,6 +77,74 @@ class AppStrings {
       'Oturum doldu. Tekrar giriş yap.');
   String get connectedTo => _p('Connected to', 'Bağlı sunucu');
 
+  // TV remote (Samsung TV app over the same Wi-Fi)
+  String get playOnTv => _p('Play on TV', 'TV\'de oynat');
+  String get tvRemote => _p('TV remote', 'TV kumandası');
+  String get tvConnect => _p('Connect to TV', 'TV\'ye bağlan');
+  String get tvSearching => _p('Searching this Wi-Fi…', 'Bu Wi-Fi ağında aranıyor…');
+  String get tvSearchAgain => _p('Search again', 'Yeniden ara');
+  String get tvHowTo => _p(
+        'Open Eclipse Drama on the Samsung TV. The phone and the TV must be on the same Wi-Fi.',
+        'Samsung TV\'de Eclipse Drama uygulamasını açın. Telefon ile TV aynı Wi-Fi ağında olmalı.',
+      );
+  String get tvManualIp => _p('TV IP address', 'TV IP adresi');
+  String get tvManualHint => _p(
+        'Shown on the TV under Settings → TV IP address',
+        'TV\'de Ayarlar → "Bu TV\'nin IP adresi" satırında yazar',
+      );
+  String get tvConnectIp => _p('Connect', 'Bağlan');
+  String get tvPairTitle => _p('Pair with the TV', 'TV ile eşleştir');
+  String get tvPairBody => _p(
+        'For security the TV accepts commands only from paired phones. Show a code on the TV, then enter it here.',
+        'Güvenlik için TV yalnızca eşleşmiş telefonlardan komut alır. TV\'de bir kod gösterin ve burada girin.',
+      );
+  String get tvShowCode => _p('Show code on TV', 'TV\'de kod göster');
+  String get tvEnterCode => _p('Code shown on the TV', 'TV\'de görünen kod');
+  String get tvPair => _p('Pair', 'Eşleştir');
+  String get tvDisconnect => _p('Disconnect', 'Bağlantıyı kes');
+  String get tvForget => _p('Forget paired TVs', 'Eşleşmiş TV\'leri unut');
+  String get tvNothingPlaying =>
+      _p('Nothing is playing on the TV.', 'TV\'de şu an bir şey oynatılmıyor.');
+  String get tvVolume => _p('Volume', 'Ses');
+  String get tvSpeed => _p('Speed', 'Hız');
+  String get tvKeepsPlaying => _p(
+        'The TV streams on its own: it keeps playing if this phone locks or leaves Wi-Fi.',
+        'TV yayını kendisi alır: bu telefon kilitlense veya Wi-Fi\'dan çıksa da oynatma sürer.',
+      );
+  String tvRateIgnored(String r) => _p(
+        'The TV player reports $r: it did not apply this speed.',
+        'TV oynatıcısı $r bildiriyor: bu hızı uygulamadı.',
+      );
+  String tvVolumeMode(String mode) => mode == 'tv'
+      ? _p('TV volume', 'TV sesi')
+      : _p('Player volume', 'Oynatıcı sesi');
+  String tvMessage(String code, {int? attemptsLeft}) => switch (code) {
+        'no_wifi' => _p('Connect the phone to Wi-Fi first.', 'Önce telefonu Wi-Fi\'a bağlayın.'),
+        'no_tv' => _p(
+            'No Samsung TV found. Check that the TV is on and on the same Wi-Fi, or enter its IP address. If iOS asked for Local Network access, allow it (Settings → Eclipse Drama → Local Network).',
+            'Samsung TV bulunamadı. TV açık ve aynı Wi-Fi\'da mı kontrol edin ya da IP adresini girin. iOS Yerel Ağ izni sorduysa izin verin (Ayarlar → Eclipse Drama → Yerel Ağ).'),
+        'msf_failed' => _p(
+            'Could not reach the TV\'s Smart View service. Is Eclipse Drama open on the TV? If so, choose "Search the network for a phone" in the TV app\'s Settings; the TV will connect to this phone itself.',
+            'TV\'nin Smart View servisine ulaşılamadı. Eclipse Drama TV\'de açık mı? Açıksa TV uygulamasında Ayarlar → "Ağda telefon ara"yı seçin; TV bu telefona kendisi bağlanır.'),
+        'no_answer' => _p('The TV found, but Eclipse Drama did not answer. Open the app on the TV.',
+            'TV bulundu ama Eclipse Drama yanıt vermedi. Uygulamayı TV\'de açın.'),
+        'closed' => _p('Connection to the TV closed. The TV keeps playing.',
+            'TV bağlantısı kapandı. TV\'de oynatma sürüyor.'),
+        'bad_ip' => _p('Enter an address like 192.168.1.50.', '192.168.1.50 gibi bir adres girin.'),
+        'tv_login' => _p('Sign in on the TV first.', 'Önce TV\'de oturum açın.'),
+        'episode_not_ready' => episodeNotReady,
+        'not_found' => notAuthorized,
+        'no_player' => _p('Start an episode on the TV first.', 'Önce TV\'de bir bölüm başlatın.'),
+        'code' => _p('Wrong code. ${attemptsLeft ?? ''} tries left.', 'Kod yanlış. ${attemptsLeft ?? ''} deneme hakkı kaldı.'),
+        'locked' => _p('Too many wrong codes. Show a new code on the TV.', 'Çok fazla yanlış kod. TV\'de yeni kod gösterin.'),
+        'expired' => _p('The code expired. Show a new code on the TV.', 'Kodun süresi doldu. TV\'de yeni kod gösterin.'),
+        'superseded' => _p('Another phone asked for a code.', 'Başka bir telefon kod istedi.'),
+        'slow_down' => _p('Wait a few seconds and try again.', 'Birkaç saniye bekleyip tekrar deneyin.'),
+        'timeout' => _p('The TV did not answer in time.', 'TV zamanında yanıt vermedi.'),
+        'unauthorized' => _p('This phone is not paired with the TV.', 'Bu telefon TV ile eşleşmemiş.'),
+        _ => serviceMaintenance,
+      };
+
   // import
   String get addDramaUrl => _p('Add Drama URL', 'Dizi Adresi Ekle');
   String get pasteUrl =>

@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../app/app_runtime.dart';
 import '../../core/i18n/app_strings.dart';
 import '../../theme/eclipse_theme.dart';
+import '../tv/tv_screen.dart';
 
 class SettingsScreen extends StatelessWidget {
   const SettingsScreen({super.key});
@@ -50,6 +51,14 @@ class SettingsScreen extends StatelessWidget {
               ),
             ),
           ),
+        ),
+        ListTile(
+          key: const Key('settings-tv'),
+          leading: const Icon(Icons.cast_rounded),
+          title: Text(strings.tvRemote),
+          subtitle: Text(strings.tvHowTo,
+              maxLines: 2, overflow: TextOverflow.ellipsis),
+          onTap: () => openTvScreen(context),
         ),
         const Divider(),
         ListTile(

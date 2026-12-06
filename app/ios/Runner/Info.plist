@@ -85,6 +85,6 @@
 		<true/>
 	</dict>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>Eclipse Drama connects to your own media server on the local network.</string>
+	<string>Eclipse Drama finds the Eclipse Drama app on your Samsung TV over your Wi-Fi so you can play episodes on the TV and control them from this phone, and connects to your own media server on the local network.</string>
 </dict>
 </plist>
