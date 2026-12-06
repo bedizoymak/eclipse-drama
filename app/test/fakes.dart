@@ -43,7 +43,7 @@ AdapterResponse? happyBackend(AdapterRequest r, {String password = 'secret'}) {
   }
   switch (path) {
     case '/config':
-      return json(200, {'config': {'tenant': {'name': 'Eclipse Drama', 'defaultLocale': 'en-US', 'supportedLocales': ['en-US', 'tr-TR']}, 'theme': {'primaryColor': '#E50914'}}});
+      return json(200, {'config': {'tenant': {'name': 'Eclipse Drama', 'defaultLocale': 'en-US', 'supportedLocales': ['en-US', 'tr-TR']}, 'theme': {'primaryColor': '#1E88E5'}}});
     case '/catalog':
       return json(200, {'items': [dramaJson('d1', 'Night Court'), dramaJson('d2', 'Blue Hour')]});
     case '/favorites':

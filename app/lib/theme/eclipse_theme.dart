@@ -1,13 +1,14 @@
 import 'package:flutter/material.dart';
 
-/// Eclipse Drama visual identity: near-black canvas, crimson accent, gold glow.
+/// Eclipse Drama visual identity: deep navy canvas, electric-blue accent, ice-blue glow
+/// (matches the EC crescent logo; same palette as the Tizen TV app).
 class EclipseColors {
-  static const background = Color(0xFF07070B);
-  static const surface = Color(0xFF14141C);
-  static const surfaceHigh = Color(0xFF1D1D28);
-  static const primary = Color(0xFFE50914);
-  static const gold = Color(0xFFFFC857);
-  static const muted = Color(0xFF9AA3B2);
+  static const background = Color(0xFF050B16);
+  static const surface = Color(0xFF0D1A2C);
+  static const surfaceHigh = Color(0xFF16283F);
+  static const primary = Color(0xFF1E88E5);
+  static const gold = Color(0xFF7FD6FF);
+  static const muted = Color(0xFF9AB0C8);
 }
 
 Color eclipsePrimary(String? hex) {

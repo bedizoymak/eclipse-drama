@@ -65,9 +65,9 @@ class HomeScreen extends StatelessWidget {
                         begin: Alignment.topCenter,
                         end: Alignment.bottomCenter,
                         colors: [
-                          Color(0xCC07070B),
-                          Color(0x2207070B),
-                          Color(0xFF07070B),
+                          Color(0xCC050B16),
+                          Color(0x22050B16),
+                          Color(0xFF050B16),
                         ],
                         stops: [0, 0.45, 1],
                       ),
@@ -79,14 +79,13 @@ class HomeScreen extends StatelessWidget {
                     top: 12,
                     child: Row(
                       children: [
-                        Image.asset('assets/visuals/eclipse-mark.png',
-                            width: 32, height: 32),
-                        const SizedBox(width: 8),
-                        const Expanded(
-                          child: Text(
-                            'Drama Eclipse',
-                            style: TextStyle(
-                                fontWeight: FontWeight.w900, fontSize: 17),
+                        Expanded(
+                          child: Align(
+                            alignment: Alignment.centerLeft,
+                            child: Image.asset('assets/visuals/logo-wide.png',
+                                height: 30,
+                                fit: BoxFit.contain,
+                                semanticLabel: 'Eclipse Drama'),
                           ),
                         ),
                         IconButton.filledTonal(

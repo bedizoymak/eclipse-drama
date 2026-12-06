@@ -110,7 +110,7 @@ route('POST', '/auth/login', (req, ctx) => {
 }, { open: true });
 
 route('GET', '/config', () => ok({ config: { tenant: { id: 'eclipse', appKey: '', name: 'Eclipse Drama', brandName: 'Eclipse Drama', defaultLocale: 'en-US', supportedLocales: ['en-US', 'tr-TR'] },
-  features: {}, app: { styleTemplate: 'coolshow', storeComplianceMode: 'app_store', authProviders: [], consumerPaymentProviders: [], externalPaymentsAllowed: false }, theme: { primaryColor: '#E50914' }, legal: {} },
+  features: {}, app: { styleTemplate: 'coolshow', storeComplianceMode: 'app_store', authProviders: [], consumerPaymentProviders: [], externalPaymentsAllowed: false }, theme: { primaryColor: '#1E88E5' }, legal: {} },
   adapters: ADAPTERS.map((a) => ({ id: a.id, name: a.name })) }));
 
 route('GET', '/catalog', (req, ctx) => {
