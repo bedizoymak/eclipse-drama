@@ -11,6 +11,6 @@ if (!wgt) { console.error(`out/${WGT_NAME} yok. Önce imzalı paketi üretin: np
 run(SDB, ['connect', ip]); const d = run(SDB, ['devices']);
 const line = (d.stdout || '').split('\n').find((l) => l.startsWith(ip)); if (!line || /offline|unauthorized/.test(line)) { console.error(`TV'ye bağlanılamadı (${ip}). Developer Mode açık mı, PC IP'si TV'ye girildi mi?`); process.exit(1); }
 const target = line.split(/\s+/)[0];
-run(TIZEN, ['uninstall', '-p', APP_ID, '-t', target]); // ignore failure on first install
-const inst = run(TIZEN, ['install', '-n', wgt, '-t', target, '--', out]); if (inst.status !== 0) { console.error('Kurulum başarısız (çoğunlukla sertifika/DUID uyumsuzluğu: TV_KURULUM.md "Sorun giderme").'); process.exit(1); }
-if (!process.argv.includes('--no-launch')) run(TIZEN, ['run', '-p', APP_ID, '-t', target]);
+// No uninstall first: installing over the app keeps its login and settings (uninstall would wipe localStorage).
+const inst = run(TIZEN, ['install', '-n', wgt, '-s', target, '--', out]); if (inst.status !== 0) { console.error('Kurulum başarısız (çoğunlukla sertifika/DUID uyumsuzluğu: TV_KURULUM.md "Sorun giderme").'); process.exit(1); }
+if (!process.argv.includes('--no-launch')) run(TIZEN, ['run', '-p', APP_ID, '-s', target]);

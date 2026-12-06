@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="300" viewBox="0 0 1600 300">
+  <!-- Eclipse Drama horizontal logo (header / login). Rendered to public/logo-wide.png with Segoe UI. -->
+  <defs>
+    <linearGradient id="silver" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FFFFFF"/><stop offset=".55" stop-color="#DCE3EE"/><stop offset="1" stop-color="#A9B6C9"/>
+    </linearGradient>
+    <linearGradient id="ice" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#BFF0FF"/><stop offset=".5" stop-color="#3EC1FF"/><stop offset="1" stop-color="#1E88E5"/>
+    </linearGradient>
+    <radialGradient id="halo" cx=".5" cy=".5" r=".5">
+      <stop offset="0" stop-color="#2FB6FF" stop-opacity=".30"/><stop offset="1" stop-color="#2FB6FF" stop-opacity="0"/>
+    </radialGradient>
+    <filter id="glow" x="-40%" y="-40%" width="180%" height="180%">
+      <feGaussianBlur stdDeviation="7" result="b"/>
+      <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+    <mask id="moon"><rect width="1600" height="300" fill="#fff"/><circle cx="224" cy="140" r="69" fill="#000"/></mask>
+  </defs>
+  <circle cx="170" cy="150" r="140" fill="url(#halo)"/>
+  <!-- silver open "E" -->
+  <path d="M 160 90 A 80 80 0 1 0 160 210" fill="none" stroke="url(#silver)" stroke-width="15" stroke-linecap="round"/>
+  <path d="M 34 150 H 112" stroke="#DCE3EE" stroke-width="15" stroke-linecap="round"/>
+  <!-- blue crescent "C" -->
+  <circle cx="210" cy="150" r="84" fill="url(#ice)" mask="url(#moon)" filter="url(#glow)"/>
+  <!-- play mark inside the crescent -->
+  <path d="M 226 126 L 262 150 L 226 174 Z" fill="#7FD6FF" filter="url(#glow)"/>
+  <text x="340" y="194" font-family="Segoe UI, Arial, sans-serif" font-size="120" letter-spacing="16">
+    <tspan font-weight="700" fill="url(#silver)">ECLIPSE</tspan><tspan dx="36" font-weight="300" fill="#7FD6FF">DRAMA</tspan>
+  </text>
+</svg>

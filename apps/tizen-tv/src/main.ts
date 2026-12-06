@@ -19,6 +19,20 @@ const stack: Route[] = [];
 const TABS: [Route['name'], string][] = [['home', 'Ana Sayfa'], ['search', 'Ara'], ['favorites', 'Favoriler'], ['settings', 'Ayarlar']];
 let catalogCache: Drama[] = [];
 
+// ---------- data cache: screens re-open instantly instead of refetching everything on every navigation
+const cache = new Map<string, { at: number; p: Promise<any> }>();
+function cached<T>(key: string, ttlMs: number, fn: () => Promise<T>): Promise<T> {
+  const c = cache.get(key); if (c && Date.now() - c.at < ttlMs) return c.p;
+  const p = fn(); cache.set(key, { at: Date.now(), p }); p.catch(() => { if (cache.get(key)?.p === p) cache.delete(key); });
+  return p;
+}
+const invalidate = (...keys: string[]) => keys.forEach((k) => cache.delete(k));
+const MIN = 60000;
+const getCatalog = () => cached('catalog', 10 * MIN, () => api!.catalog());
+const getDrama = (id: string) => cached('drama:' + id, 10 * MIN, () => api!.drama(id));
+const getHistory = () => cached('history', 2 * MIN, () => api!.history().catch(() => [] as HistoryItem[]));
+const getFavorites = () => cached('favorites', 2 * MIN, () => api!.favorites().catch(() => [] as Drama[]));
+
 // ---------- scaling: design at 1920x1080, scale to actual window (crisp on 4K)
 function fit() { const s = Math.min(innerWidth / 1920, innerHeight / 1080); const st = document.getElementById('stage')!; st.style.transform = `scale(${s})`; }
 addEventListener('resize', fit); fit();
@@ -43,24 +57,28 @@ function focusInitial(r: Route) {
   setFocus(el || null);
 }
 
+let renderSeq = 0;
+/** Builds the next screen off-DOM and swaps it in one step (no blank frame, no half-built screen). */
 async function render() {
-  const r = stack[stack.length - 1];
-  app.replaceChildren(); document.body.dataset.screen = r.name;
+  const r = stack[stack.length - 1]; const seq = ++renderSeq;
+  let view: HTMLElement;
   try {
-    if (r.name === 'login') app.append(loginView());
-    else if (r.name === 'home') app.append(await homeView());
-    else if (r.name === 'search') app.append(await searchView());
-    else if (r.name === 'favorites') app.append(await favView());
-    else if (r.name === 'settings') app.append(settingsView());
-    else if (r.name === 'detail') app.append(await detailView(r.id!));
+    if (r.name === 'login') view = loginView();
+    else if (r.name === 'home') view = await homeView();
+    else if (r.name === 'search') view = await searchView();
+    else if (r.name === 'favorites') view = await favView();
+    else if (r.name === 'settings') view = settingsView();
+    else view = await detailView(r.id!);
   } catch (e: any) {
     if (r.name === 'login') return;
-    app.append(h('div', { class: 'err' }, h('h2', {}, 'Bağlantı sorunu'), h('p', {}, e?.message || 'Yüklenemedi'), h('button', { class: 'btn f', 'data-k': 'retry', onclick: () => render() }, 'Tekrar dene')));
+    view = h('div', { class: 'err' }, h('h2', {}, 'Bağlantı sorunu'), h('p', {}, e?.message || 'Yüklenemedi'), h('button', { class: 'btn f', 'data-k': 'retry', onclick: () => { invalidate('catalog', 'drama:' + r.id); render(); } }, 'Tekrar dene'));
   }
+  if (seq !== renderSeq) return; // a newer navigation already won
+  app.replaceChildren(view); document.body.dataset.screen = r.name;
   focusInitial(r);
 }
 
-const tabs = (active: string) => h('nav', { class: 'tabs' }, h('img', { class: 'logo', src: './mark.png', alt: '' }), h('span', { class: 'brand' }, 'ECLIPSE ', h('b', {}, 'DRAMA')),
+const tabs = (active: string) => h('nav', { class: 'tabs' }, h('img', { class: 'logo', src: './logo-wide.png', alt: 'Eclipse Drama' }),
   ...TABS.map(([n, t]) => h('button', { class: 'tab f' + (n === active ? ' active' : ''), 'data-k': 'tab-' + n, onclick: () => tabRoot(n) }, t)));
 
 // ---------- cards
@@ -76,7 +94,7 @@ function rowScroll(track: HTMLElement) {
 
 // ---------- home
 async function homeView() {
-  const a = api!; const [cat, hist, favs] = await Promise.all([a.catalog(), a.history().catch(() => [] as HistoryItem[]), a.favorites().catch(() => [] as Drama[])]);
+  const [cat, hist, favs] = await Promise.all([getCatalog(), getHistory(), getFavorites()]);
   catalogCache = cat; const byId = new Map(cat.map((d) => [d.dramaId, d]));
   const hero = h('div', { class: 'hero' }, h('div', { class: 'hero-bg' }), h('div', { class: 'hero-shade' }), h('div', { class: 'hero-txt' }, h('h1', {}), h('p', {}), h('div', { class: 'hero-meta' })));
   const page = h('div', { class: 'page' }); const rows: [string, HTMLElement[]][] = [];
@@ -87,30 +105,34 @@ async function homeView() {
   if (cat.length > 6) rows.push(['Tüm Diziler', [...cat].sort((x, y) => x.title.localeCompare(y.title, 'tr')).map((d) => card(d, 'a-' + d.dramaId))]);
   if (!cat.length) page.append(h('div', { class: 'empty' }, 'Henüz dizi yok. Yönetim panelinden ekleyin.'));
   for (const [title, cards] of rows) { const track = h('div', { class: 'track' }, ...cards); rowScroll(track); page.append(h('section', { class: 'row' }, h('h2', {}, title), h('div', { class: 'viewport' }, track))); }
-  let t = 0;
+  let t = 0, pre = 0, shown = '', lastRow: HTMLElement | null = null;
+  const hTitle = hero.querySelector('h1') as HTMLElement, hSum = hero.querySelector('p') as HTMLElement, hMeta = hero.querySelector('.hero-meta') as HTMLElement, hBg = hero.querySelector('.hero-bg') as HTMLElement;
   page.addEventListener('tvfocus', (ev) => {
     const el = ev.target as HTMLElement; const sec = el.closest('.row') as HTMLElement | null;
-    if (sec) page.style.transform = `translateY(${-Math.max(0, sec.offsetTop - 20)}px)`;
-    const d = byId.get(el.dataset.drama || ''); if (!d) return; clearTimeout(t);
+    if (sec && sec !== lastRow) { lastRow = sec; page.style.transform = `translateY(${-Math.max(0, sec.offsetTop - 20)}px)`; }
+    const d = byId.get(el.dataset.drama || ''); if (!d) return; clearTimeout(t); clearTimeout(pre);
+    // Hero text/background update only once the user settles on a card (holding ◀▶ stays smooth).
     t = window.setTimeout(() => {
-      (hero.querySelector('h1') as HTMLElement).textContent = d.title; (hero.querySelector('p') as HTMLElement).textContent = d.summary || '';
-      (hero.querySelector('.hero-meta') as HTMLElement).textContent = [`${d.readyEpisodeCount} bölüm`, ...(d.tags || []).slice(0, 3)].join('  ·  ');
-      (hero.querySelector('.hero-bg') as HTMLElement).style.backgroundImage = d.posterUrl ? `url("${d.posterUrl}")` : '';
-    }, 120);
+      if (shown === d.dramaId) return; shown = d.dramaId;
+      hTitle.textContent = d.title; hSum.textContent = d.summary || '';
+      hMeta.textContent = [`${d.readyEpisodeCount} bölüm`, ...(d.tags || []).slice(0, 3)].join('  ·  ');
+      hBg.style.backgroundImage = d.posterUrl ? `url("${d.posterUrl}")` : '';
+    }, 180);
+    pre = window.setTimeout(() => { getDrama(d.dramaId).catch(() => {}); }, 600); // detail opens instantly
   });
   return h('div', { class: 'screen' }, hero, h('div', { class: 'pagewrap' }, page), tabs('home'));
 }
 
 // ---------- favorites
 async function favView() {
-  const favs = await api!.favorites();
+  const favs = await getFavorites();
   return h('div', { class: 'screen plain' }, tabs('favorites'), h('h1', { class: 'ptitle' }, 'Favorilerim'),
     favs.length ? h('div', { class: 'grid' }, ...favs.map((d) => card(d, 'f-' + d.dramaId))) : h('div', { class: 'empty' }, 'Favori diziniz yok. Bir dizinin sayfasında “Favorilere ekle”yi seçin.'));
 }
 
 // ---------- search (on-screen Turkish keyboard: works with the remote only)
 async function searchView() {
-  if (!catalogCache.length) catalogCache = await api!.catalog();
+  catalogCache = await getCatalog();
   let q = ''; const box = h('div', { class: 'qbox' }, 'Dizi adı yazın…'); const res = h('div', { class: 'grid small' });
   const draw = () => {
     box.textContent = q || 'Dizi adı yazın…'; box.classList.toggle('ph', !q); res.replaceChildren();
@@ -149,13 +171,16 @@ function settingsView() {
 
 // ---------- detail
 async function detailView(id: string) {
-  const a = api!; const [d, hist, favs] = await Promise.all([a.drama(id), a.history().catch(() => [] as HistoryItem[]), a.favorites().catch(() => [] as Drama[])]);
+  const a = api!; const [d, hist, favs] = await Promise.all([getDrama(id), getHistory(), getFavorites()]);
   const hi = hist.find((x) => x.dramaId === id); let isFav = favs.some((x) => x.dramaId === id);
   const ready = d.episodes.filter((e) => e.ready); const resumeEp = (hi && ready.find((e) => e.episodeId === hi.episodeId)) || ready[0];
-  const favBtn = h('button', { class: 'btn ghost f', 'data-k': 'fav', onclick: async () => { isFav = !isFav; favBtn.textContent = isFav ? '★ Favorilerde' : '☆ Favorilere ekle'; try { await a.setFavorite(id, isFav); } catch { toast('Kaydedilemedi'); } } }, isFav ? '★ Favorilerde' : '☆ Favorilere ekle');
-  const eps = h('div', { class: 'eps' }, ...d.episodes.map((e) => h('button', { class: 'ep f' + (e.ready ? '' : ' off'), 'data-k': 'e' + e.episodeNumber, onclick: () => e.ready ? play(d, e.episodeId, hi?.episodeId === e.episodeId ? hi.positionMs : 0) : toast('Bu bölüm henüz hazır değil') },
+  const favBtn = h('button', { class: 'btn ghost f', 'data-k': 'fav', onclick: async () => { isFav = !isFav; favBtn.textContent = isFav ? '★ Favorilerde' : '☆ Favorilere ekle'; try { await a.setFavorite(id, isFav); invalidate('favorites'); } catch { toast('Kaydedilemedi'); } } }, isFav ? '★ Favorilerde' : '☆ Favorilere ekle');
+  // Episodes scroll like a home row (the focused one is always on screen).
+  const epTrack = h('div', { class: 'track' }, ...d.episodes.map((e) => h('button', { class: 'ep f' + (e.ready ? '' : ' off'), 'data-k': 'e' + e.episodeNumber, onclick: () => e.ready ? play(d, e.episodeId, hi?.episodeId === e.episodeId ? hi.positionMs : 0) : toast('Bu bölüm henüz hazır değil') },
     h('div', { class: 'ethumb' }, img(e.thumbnailUrl || d.posterUrl), h('span', { class: 'enum' }, String(e.episodeNumber)), hi?.episodeId === e.episodeId ? h('i', { class: 'edot' }) : null),
     h('div', { class: 'etitle' }, e.title || `${e.episodeNumber}. Bölüm`))));
+  rowScroll(epTrack);
+  const eps = h('div', { class: 'eps' }, epTrack);
   const playBtn = h('button', { class: 'btn f', 'data-k': 'play', 'data-start': '', onclick: () => resumeEp ? play(d, resumeEp.episodeId, hi?.episodeId === resumeEp.episodeId ? hi.positionMs : 0) : toast('Hazır bölüm yok') },
     resumeEp ? (hi && hi.episodeId === resumeEp.episodeId ? `▶ ${resumeEp.episodeNumber}. Bölümden devam et` : '▶ İzle') : 'Hazır bölüm yok');
   return h('div', { class: 'screen detail' }, h('div', { class: 'hero-bg dim', style: d.posterUrl ? `background-image:url("${d.posterUrl}")` : '' }), h('div', { class: 'hero-shade' }),
@@ -167,7 +192,7 @@ async function detailView(id: string) {
 function play(d: DramaDetail, epId: string, positionMs: number) {
   const cur = stack[stack.length - 1]; cur.focus = focused()?.dataset.k;
   const p: Player = new Player({ api: api!, settings: () => settings, saveSettings: (s) => { settings = s; saveSettings(s); },
-    close: () => { if (player === p) player = null; render(); remote.notify(true); } }, d, epId, positionMs);
+    close: () => { if (player === p) player = null; invalidate('history'); render(); remote.notify(true); } }, d, epId, positionMs);
   player = p; p.onChange = () => remote.notify(true);
   document.body.dataset.screen = 'player'; document.getElementById('stage')!.append(p.root);
 }
@@ -188,7 +213,7 @@ function remoteState(): RemoteState {
 /** Starts an episode the phone picked, with the TV's own session and stream. */
 async function playRemote(dramaId: string, episodeId: string, positionMs: number) {
   if (!api) throw new Error('tv_login');
-  const d = await api.drama(dramaId);
+  const d = await getDrama(dramaId); invalidate('history');
   const ep = d.episodes.find((e) => e.episodeId === episodeId);
   if (!ep) throw new Error('not_found'); if (!ep.ready) throw new Error('episode_not_ready');
   if (player) { const old = player; player = null; old.stopForSwitch(); }
@@ -264,16 +289,16 @@ function loginView() {
     try {
       const base = normalizeServer(srv.value); const tmp = new Api(base, '');
       const { token } = await tmp.login(pw.value);
-      ls.set('ed.server', base); ls.set('ed.token', token); api = new Api(base, token); wireApi(); pw.value = '';
+      ls.set('ed.server', base); ls.set('ed.token', token); cache.clear(); api = new Api(base, token); wireApi(); pw.value = '';
       stack.length = 0; stack.push({ name: 'home' }); save(); render();
     } catch (e: any) { msg.textContent = e?.status === 401 ? 'Parola yanlış.' : e?.status === 429 ? 'Çok fazla deneme. Biraz bekleyin.' : (e?.message || 'Bağlanılamadı.'); }
   };
-  return h('div', { class: 'screen login' }, h('div', { class: 'lbox' }, h('img', { class: 'lmark', src: './mark.png', alt: '' }), h('h1', {}, 'ECLIPSE ', h('b', {}, 'DRAMA')),
+  return h('div', { class: 'screen login' }, h('div', { class: 'lbox' }, h('img', { class: 'lmark', src: './logo-wide.png', alt: 'Eclipse Drama' }),
     h('label', {}, 'Sunucu adresi'), srv, h('label', {}, 'Parola'), pw, h('button', { class: 'btn f', 'data-k': 'go', onclick: submit }, 'Giriş yap'), msg,
     h('div', { class: 'lhint' }, 'Bir alana OK ile girip ekran klavyesiyle yazın; yazmayı bitirince OK veya ▼ tuşuna basın.')));
 }
 function wireApi() { if (api) api.onUnauthorized = () => logout(true); }
-function logout(expired = false) { ls.del('ed.token'); api = null; stack.length = 0; stack.push({ name: 'login' }); render(); if (expired) toast('Oturum süresi doldu, yeniden giriş yapın'); }
+function logout(expired = false) { ls.del('ed.token'); api = null; cache.clear(); stack.length = 0; stack.push({ name: 'login' }); render(); if (expired) toast('Oturum süresi doldu, yeniden giriş yapın'); }
 
 // ---------- keys
 addEventListener('keydown', (e) => {

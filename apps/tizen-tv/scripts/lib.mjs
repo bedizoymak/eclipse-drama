@@ -1,6 +1,6 @@
 import { spawnSync } from 'node:child_process'; import fs from 'node:fs'; import path from 'node:path'; import os from 'node:os';
 // Tizen Studio may live in ~/tizen-studio or C:\tizen-studio; TIZEN_HOME wins when set.
-const homes = [process.env.TIZEN_HOME, path.join(os.homedir(), 'tizen-studio'), process.platform === 'win32' ? 'C:\tizen-studio' : null].filter(Boolean);
+const homes = [process.env.TIZEN_HOME, path.join(os.homedir(), 'tizen-studio'), process.platform === 'win32' ? 'C:\\tizen-studio' : null].filter(Boolean);
 export const TIZEN_HOME = homes.find((h) => fs.existsSync(path.join(h, 'tools'))) || homes[0];
 export const TIZEN = path.join(TIZEN_HOME, 'tools', 'ide', 'bin', process.platform === 'win32' ? 'tizen.bat' : 'tizen');
 export const SDB = path.join(TIZEN_HOME, 'tools', process.platform === 'win32' ? 'sdb.exe' : 'sdb');

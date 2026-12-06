@@ -45,7 +45,12 @@ export class Player {
     v.addEventListener('playing', () => { this.state.textContent = ''; this.retries = 0; clearTimeout(this.stallTimer); this.showOsd(2500); });
     v.addEventListener('pause', () => { if (!v.ended) { this.state.textContent = '❚❚'; this.showOsd(0); this.save(true); } });
     v.addEventListener('waiting', () => { this.state.textContent = 'Yükleniyor…'; clearTimeout(this.stallTimer); this.stallTimer = window.setTimeout(() => this.recover('takıldı'), 15000); });
-    v.addEventListener('error', () => this.recover('hata'));
+    v.addEventListener('error', () => {
+      const e = v.error; const msg = (e && e.message) || '';
+      // The TV's decoder rejected the stream itself: retrying the same file cannot help (see backend videoCompat / tools/tv-compat.mjs).
+      if (e && (e.code === 3 || /DECODE|NOT_SUPPORTED|FORMAT/i.test(msg))) return this.unsupported();
+      this.recover('hata');
+    });
     v.addEventListener('ended', () => this.onEnded());
     v.addEventListener('timeupdate', () => this.tick());
     for (const ev of ['play', 'pause', 'seeked', 'ratechange', 'volumechange', 'loadedmetadata', 'ended']) v.addEventListener(ev, () => this.onChange());
@@ -79,7 +84,7 @@ export class Player {
   private renderSub() {
     const s = this.settings; const c = s.subs && this.cues.length ? cueAt(this.cues, this.video.currentTime) : null;
     const txt = c ? c.text : ''; if (this.subEl.textContent !== txt) this.subEl.textContent = txt;
-    this.subEl.className = 'pl-sub sz-' + s.subSize;
+    const cls = 'pl-sub sz-' + s.subSize; if (this.subEl.className !== cls) this.subEl.className = cls;
   }
   private applyBg() { this.root.classList.toggle('black', this.settings.bg === 'black'); }
 
@@ -111,6 +116,12 @@ export class Player {
     toast(`Sonraki bölüm: ${n.episodeNumber}`, 2000);
     if (this.pending && this.pending.epId === n.episodeId && !this.pending.url) this.pending = null;
     this.load(n.episodeId, 0);
+  }
+  private unsupported() {
+    if (this.closed) return; clearTimeout(this.stallTimer);
+    this.state.textContent = '';
+    toast(`${this.ep.episodeNumber}. bölüm bu TV'de oynatılamıyor (video biçimi). Sunucuda dönüştürülmesi gerekiyor.`, 5000);
+    setTimeout(() => this.exit(), 1500);
   }
   private async recover(why: string) {
     if (this.closed) return;
