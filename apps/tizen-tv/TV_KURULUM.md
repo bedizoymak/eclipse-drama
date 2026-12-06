@@ -47,6 +47,10 @@ Nasıl çalışır: telefon yalnızca kontrol mesajı gönderir. Bölümü TV ke
 - **Kurulum "Error -4 / signature" hatası**: sertifikadaki DUID TV ile uyuşmuyor → B adımını doğru DUID ile tekrarlayın.
 - **sdb connect başarısız**: PC IP'si TV'de doğru mu, TV yeniden başlatıldı mı, güvenlik duvarı 26101 portu.
 - **Sertifika süresi**: Samsung geliştirici sertifikaları sınırlı süreli; dolunca B + C'yi tekrarlayın.
+- **Türkçe Windows'ta Tizen CLI çöküyor** (`security-profiles list/add` veya `package` → NullPointerException): Java, Türkçe yerelde `Windows` adını tanıyamıyor (`WİNDOWS`). Betikler Tizen CLI'ı artık `JAVA_TOOL_OPTIONS="-Duser.language=en -Duser.country=US"` ile çalıştırıyor; CLI'ı elle çalıştırırken aynı değişkeni verin.
+- **Tizen Studio `C:\tizen-studio` altında**: betikler sırayla `TIZEN_HOME`, `%USERPROFILE%\tizen-studio` ve `C:\tizen-studio` konumlarını dener.
+- **`Failed to install` (ayrıntısız)**: paket adında boşluk varsa TV kurmuyor. `npm run wgt` imzalı paketi `out/EclipseDrama.wgt` adıyla üretir; `npm run deploy -- <TV_IP>` yalnızca bu imzalı dosyayı kurar.
+- **bediz-dell'de doğrulanan kurulum (2026-12-06)**: profil `EclipseS90H` (TV DUID RLCAXUDGTIGQC), TV 192.168.1.108. Komut: `set TIZEN_CERT_PROFILE=EclipseS90H && npm run wgt && npm run deploy -- 192.168.1.108`.
 
 ## Not: bu bilgisayarda otomatik kurulum durumu
 Tizen Studio CLI ve JDK 8 kuruldu, fakat Package Manager "Cannot install updates" hatasıyla **TV Extensions, Samsung Certificate Extension ve Emulator** paketlerini kuramadı; bu yüzden B adımındaki Certificate Manager yok. Çözüm: Tizen Studio'yu grafik arayüzlü tam sürümle (developer.tizen.org) kurun → *Package Manager → Extension SDK* → **TV Extensions** + **Samsung Certificate Extension** → *Tools → Certificate Manager*. Ayrıca CLI'nin `security-profiles add` komutu burada NPE verdi; profili Certificate Manager ile oluşturmak daha güvenilir. İmzasız test paketi: `npm run wgt:unsigned`.

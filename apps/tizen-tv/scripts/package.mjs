@@ -3,7 +3,7 @@
 //   node scripts/package.mjs --unsigned          plain zip, NOT installable on a retail TV until re-signed
 // Never commit certificates/passwords.
 import path from 'node:path'; import fs from 'node:fs'; import { fileURLToPath } from 'node:url';
-import { TIZEN, run, need } from './lib.mjs';
+import { TIZEN, WGT_NAME, run, need } from './lib.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const pi = process.argv.indexOf('--profile');
@@ -20,6 +20,11 @@ if (unsigned) {
   console.log("\nİmzasız paket: " + f + " (TV'ye kurulamaz; Samsung sertifikası ile imzalanmalı)");
   process.exit(0);
 }
+const signedNow = () => fs.readdirSync(out).filter((f) => f.endsWith('.wgt') && !f.includes('-unsigned'));
+for (const f of signedNow()) fs.rmSync(path.join(out, f), { force: true }); // never ship a stale package
 const r = run(TIZEN, ['package', '-t', 'wgt', '-s', profile, '-o', out, '--', path.join(root, 'dist')]);
-if (r.status !== 0) { console.error(`\nPaketleme başarısız. İmza profili "${profile}" var mı?  tizen security-profiles list`); process.exit(1); }
-console.log('\nHazır:', fs.readdirSync(out).filter((f) => f.endsWith('.wgt')).map((f) => path.join(out, f)).join(', '));
+const made = signedNow();
+if (r.status !== 0 || !made.length) { console.error(`\nPaketleme başarısız. İmza profili "${profile}" var mı?  tizen security-profiles list`); process.exit(1); }
+// The CLI names the file after <name> in config.xml ("Eclipse Drama.wgt"); the TV rejects names with spaces.
+if (made[0] !== WGT_NAME) fs.renameSync(path.join(out, made[0]), path.join(out, WGT_NAME));
+console.log('\nHazır (imzalı):', path.join(out, WGT_NAME));
