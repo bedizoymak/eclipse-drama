@@ -15,6 +15,10 @@ export class Player {
   private cues: Cue[] = []; private ep!: Episode; private resumeMs = 0; private lastSave = 0; private lastPos = 0;
   private osdTimer = 0; private subTimer = 0; private seekStreak = 0; private seekAt = 0; private pending: { epId: string; url: string } | null = null;
   private retries = 0; private stallTimer = 0; private closed = false; private bar!: HTMLElement; private cur!: HTMLElement; private dur!: HTMLElement; private title!: HTMLElement; private state!: HTMLElement;
+  /** Called whenever something a phone remote displays has changed. */
+  onChange: () => void = () => {};
+  /** Speed last asked for by a phone (the engine may not honour it). */
+  requestedRate = 1;
 
   constructor(private host: PlayerHost, private drama: DramaDetail, epId: string, resumeMs: number) {
     this.bg = h('div', { class: 'pl-bg' });
@@ -44,6 +48,7 @@ export class Player {
     v.addEventListener('error', () => this.recover('hata'));
     v.addEventListener('ended', () => this.onEnded());
     v.addEventListener('timeupdate', () => this.tick());
+    for (const ev of ['play', 'pause', 'seeked', 'ratechange', 'volumechange', 'loadedmetadata', 'ended']) v.addEventListener(ev, () => this.onChange());
     this.subTimer = window.setInterval(() => this.renderSub(), 120);
     window.addEventListener('offline', this.offline); window.addEventListener('online', this.online);
   }
@@ -60,7 +65,8 @@ export class Player {
       let url = fresh?.url;
       if (!url) { if (this.pending?.epId === epId) url = this.pending.url; else url = (await this.host.api.play(this.drama.dramaId, epId)).url; }
       this.pending = null;
-      this.video.src = url; this.video.play().catch(() => {});
+      this.video.src = url; this.video.defaultPlaybackRate = this.requestedRate; this.video.playbackRate = this.requestedRate; this.video.play().catch(() => {});
+      this.onChange();
       this.loadSubs(ep);
       this.host.api.putHistory(this.drama.dramaId, epId, resumeMs).catch(() => {});
     } catch (e: any) { this.state.textContent = ''; toast('Oynatılamadı: ' + (e?.message || 'hata')); setTimeout(() => this.exit(), 1200); }
@@ -124,6 +130,34 @@ export class Player {
     clearTimeout((this as any)._st); (this as any)._st = setTimeout(() => { if (!this.video.paused) this.state.textContent = ''; }, 900);
   }
   togglePlay() { if (this.video.paused) this.video.play().catch(() => {}); else this.video.pause(); }
+
+  // ---------- phone remote
+  get episode() { return this.ep; }
+  get series() { return this.drama; }
+  /** Absolute seek, clamped to the episode. */
+  seekToMs(ms: number) {
+    const d = this.video.duration || 0; const t = Math.max(0, Math.min(d ? d - 1 : 1e9, ms / 1000));
+    this.video.currentTime = t; this.showOsd(); this.state.textContent = fmtTime(t);
+    clearTimeout((this as any)._st); (this as any)._st = setTimeout(() => { if (!this.video.paused) this.state.textContent = ''; }, 900);
+  }
+  seekByMs(ms: number) { this.seekToMs(this.video.currentTime * 1000 + ms); }
+  /** Sets the playback speed; returns the rate the engine actually reports. */
+  setRate(r: number) {
+    const rate = Math.max(0.5, Math.min(2, r)); this.requestedRate = rate;
+    try { this.video.defaultPlaybackRate = rate; this.video.playbackRate = rate; } catch { /* engine refused */ }
+    toast('Hız: ×' + rate.toFixed(2), 1200); this.onChange();
+    return this.video.playbackRate;
+  }
+  play() { if (this.video.paused) this.video.play().catch(() => {}); }
+  pause() { if (!this.video.paused) this.video.pause(); }
+  /** Episode switch requested by a phone (dir: +1 next, -1 previous). */
+  step(dir: 1 | -1) { this.go(dir); }
+  snapshot() {
+    const v = this.video; const ep = this.ep;
+    return { dramaId: this.drama.dramaId, dramaTitle: this.drama.title, episodeId: ep?.episodeId, episodeNumber: ep?.episodeNumber, episodeTitle: ep?.title || '',
+      positionMs: Math.round((v.currentTime || 0) * 1000), durationMs: Math.round((v.duration || 0) * 1000) || (ep?.durationSec || 0) * 1000,
+      playing: !v.paused && !v.ended, rate: v.playbackRate, requestedRate: this.requestedRate };
+  }
   go(dir: 1 | -1) { const n = this.nextEp(dir); if (!n) return toast(dir > 0 ? 'Son bölüm' : 'İlk bölüm'); this.save(true); this.pending = null; this.load(n.episodeId, 0); }
 
   /** returns true when the key was handled */
@@ -141,6 +175,12 @@ export class Player {
       case K.BACK: case K.ESC: case K.STOP: case K.BACKSPACE: this.exit(); return true;
     }
     return false;
+  }
+  /** Replaced by another episode from a phone: save progress, tear down, no navigation. */
+  stopForSwitch() {
+    if (this.closed) return; this.closed = true; this.lastPos = this.video.currentTime || this.lastPos;
+    if (this.ep) this.host.api.putHistory(this.drama.dramaId, this.ep.episodeId, this.lastPos * 1000).catch(() => {});
+    this.destroy();
   }
   exit() {
     if (this.closed) return; this.closed = true; this.lastPos = this.video.currentTime || this.lastPos;

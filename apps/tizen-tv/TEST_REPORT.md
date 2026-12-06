@@ -54,6 +54,12 @@ Tarih: 2026-12-05 · Hedef: Samsung QE55S90HAEXTK (2026, Tizen 10.0, Chromium M1
 | PASS | JS heap after session (MB, informational) | 6 MB |
 | PASS | No uncaught page errors |  |
 
+## Telefon kumandası (1.1.0) — 2026-12-06
+- Birim (vitest): **19/19 PASS** — SHA-256/HMAC (node:crypto ile birebir), eşleştirme kodu, 5 yanlış denemede kilit, 2 dk süre, tekrar oynatılan MAC reddi, eşleşmemiş bağlantıya komut/durum gönderilmemesi, Samsung MSF çerçeveleri (`ms.channel.emit`, hedefli gönderim).
+- E2E (`npm run e2e:remote`): **33/33 PASS** — derlenmiş TV uygulaması (Chrome) + gerçek backend + Samsung MSF kanal davranışını taklit eden röle (`test/fake-msf.mjs`, msf.js çerçevelerine göre) + iOS uygulamasının kendi Dart kodu (`app/tool/tv_remote_cli.dart`). Eşleştirme, TV'de oynat (TV yayını kendi oturumuyla sunucudan çeker), duraklat/oynat, ±saniye ve konuma atlama, ses −/+/sessiz, hız ×1,5, sonraki/önceki ve bölüm seçimi, durumun telefona dönmesi, telefon aniden koptuğunda TV'nin oynatmaya devam etmesi, tokenla yeniden bağlanma, Smart View kapalıyken ters bağlantı.
+- Mevcut UI E2E yeniden çalıştırıldı: **41/41 PASS** (gerileme yok).
+- **Fiziksel TV/iPhone ile doğrulanmadı:** gerçek QE55S90HAEXTK üzerinde Smart View kanalının üçüncü taraf uygulamaya açık olması, 8002 izin penceresi, `tvaudiocontrol` ses düğmeleri ve HTML5 `playbackRate` desteği donanımda denenmedi. Uygulama bunları çalışma anında algılar ve telefona bildirir (Ayarlar'daki "Telefon kumandası" satırı, telefondaki hız uyarısı).
+
 ## Birim testleri
 Spatial navigation (sağ/sol/yukarı/aşağı, kenar, ızgara simetrisi, klavye U/Ü↔5 regresyonu), WebVTT ayrıştırma (Türkçe karakter, etiket temizleme, zamanla cue bulma), sunucu URL doğrulaması (HTTPS zorunlu, yalnız LAN/localhost http), API retry/401.
 

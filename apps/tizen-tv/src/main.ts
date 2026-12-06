@@ -5,6 +5,8 @@ import { K, registerTvKeys, exitApp } from './keys';
 import { ls, loadSettings, saveSettings } from './store';
 import { focusables, focused, move, setFocus } from './nav';
 import { Player } from './player';
+import { RemoteHost, type RemoteState } from './remote';
+import { MsfTransport, ReverseTransport, tizenIp } from './transports';
 
 const DEFAULT_SERVER = 'https://drama.eclipsemuhendislik.com';
 const app = document.getElementById('app')!;
@@ -136,6 +138,12 @@ function settingsView() {
     item('s-size', 'Altyazı boyutu', sz[settings.subSize], () => set({ subSize: settings.subSize === 'm' ? 'l' : settings.subSize === 'l' ? 'xl' : 'm' })),
     item('s-next', 'Otomatik sonraki bölüm', settings.autoNext ? 'Açık' : 'Kapalı', () => set({ autoNext: !settings.autoNext })),
     h('div', { class: 'srow static' }, h('span', {}, 'Sunucu'), h('b', {}, api?.base || '')),
+    h('div', { class: 'srow static' }, h('span', {}, 'Telefon kumandası'), h('b', { id: 'rm-status' }, remoteStatusText())),
+    h('div', { class: 'srow static' }, h('span', {}, 'Bu TV\'nin IP adresi (telefonda elle giriş için)'), h('b', { id: 'rm-ip' }, tvIp || 'bilinmiyor')),
+    item('s-sweep', 'Ağda telefon ara (Smart View yoksa)', rev.detail || 'Telefonda TV ekranını açın', () => { rev.sweep(); }),
+    item('s-phones', 'Eşleşmiş telefonlar', remote.devices.length ? `${remote.devices.length} · tümünü kaldır` : 'Yok', () => {
+      if (!remote.devices.length) return; remote.forgetAll(); toast('Eşleşmeler kaldırıldı'); render();
+    }),
     item('s-out', 'Oturumu kapat', '', () => logout())));
 }
 
@@ -158,10 +166,93 @@ async function detailView(id: string) {
 // ---------- playback
 function play(d: DramaDetail, epId: string, positionMs: number) {
   const cur = stack[stack.length - 1]; cur.focus = focused()?.dataset.k;
-  player = new Player({ api: api!, settings: () => settings, saveSettings: (s) => { settings = s; saveSettings(s); },
-    close: () => { player = null; render(); } }, d, epId, positionMs);
-  document.body.dataset.screen = 'player'; document.getElementById('stage')!.append(player.root);
+  const p: Player = new Player({ api: api!, settings: () => settings, saveSettings: (s) => { settings = s; saveSettings(s); },
+    close: () => { if (player === p) player = null; render(); remote.notify(true); } }, d, epId, positionMs);
+  player = p; p.onChange = () => remote.notify(true);
+  document.body.dataset.screen = 'player'; document.getElementById('stage')!.append(p.root);
 }
+
+// ---------- phone remote (direct local network; see remote.ts / transports.ts)
+const tvAudio = (): any => { try { return (window as any).tizen?.tvaudiocontrol || null; } catch { return null; } };
+
+function remoteState(): RemoteState {
+  if (!api) return { screen: 'login' };
+  let volume: number | null = null, muted = false, volumeMode: 'tv' | 'video' = 'video';
+  const a = tvAudio();
+  if (a) { try { volume = a.getVolume(); muted = a.isMute(); volumeMode = 'tv'; } catch { /* not permitted on this model */ } }
+  if (!player) return { screen: 'idle', volume, muted, volumeMode };
+  if (volumeMode === 'video') { volume = Math.round(player.video.volume * 100); muted = player.video.muted; }
+  return { screen: 'player', ...player.snapshot(), volume, muted, volumeMode };
+}
+
+/** Starts an episode the phone picked, with the TV's own session and stream. */
+async function playRemote(dramaId: string, episodeId: string, positionMs: number) {
+  if (!api) throw new Error('tv_login');
+  const d = await api.drama(dramaId);
+  const ep = d.episodes.find((e) => e.episodeId === episodeId);
+  if (!ep) throw new Error('not_found'); if (!ep.ready) throw new Error('episode_not_ready');
+  if (player) { const old = player; player = null; old.stopForSwitch(); }
+  const top = stack[stack.length - 1];
+  if (!(top && top.name === 'detail' && top.id === dramaId)) { stack.push({ name: 'detail', id: dramaId }); save(); }
+  play(d, episodeId, positionMs);
+  toast(`Telefondan: ${d.title} · ${ep.episodeNumber}. Bölüm`, 2500);
+}
+
+function remoteCommand(a: string, m: Record<string, unknown>): string | null {
+  const p = player; const dir = Number(m.dir) > 0 ? 1 : -1;
+  if (a === 'volume' || a === 'mute') {
+    const au = tvAudio();
+    if (au) { try { if (a === 'mute') au.setMute(!au.isMute()); else if (dir > 0) au.setVolumeUp(); else au.setVolumeDown(); return null; } catch { /* fall back to the player */ } }
+    if (!p) return 'no_player';
+    if (a === 'mute') p.video.muted = !p.video.muted; else p.video.volume = Math.max(0, Math.min(1, Math.round((p.video.volume + dir * 0.1) * 10) / 10));
+    return null;
+  }
+  if (!p) return 'no_player';
+  switch (a) {
+    case 'toggle': p.togglePlay(); break;
+    case 'pause': p.pause(); break;
+    case 'resume': p.play(); break;
+    case 'seekBy': p.seekByMs(Number(m.ms) || 0); break;
+    case 'seekTo': p.seekToMs(Number(m.ms) || 0); break;
+    case 'speed': p.setRate(Number(m.rate) || 1); break;
+    case 'episode': p.step(dir); break;
+    case 'stop': p.exit(); break;
+    default: return 'unknown_command';
+  }
+  return null;
+}
+
+const codeBox = h('div', { class: 'pair-code', id: 'pair-code' }); let codeTimer = 0;
+document.getElementById('stage')!.append(codeBox);
+function showCode(name: string, code: string, expiresAt: number) {
+  codeBox.replaceChildren(h('div', { class: 'pc-t' }, 'Telefon eşleştirme'), h('div', { class: 'pc-n' }, `${name} bağlanmak istiyor`),
+    h('div', { class: 'pc-c', 'data-code': code }, `${code.slice(0, 3)} ${code.slice(3)}`), h('div', { class: 'pc-h' }, 'Bu kodu telefonda girin · 2 dakika geçerli'));
+  codeBox.classList.add('show'); clearTimeout(codeTimer); codeTimer = window.setTimeout(hideCode, Math.max(0, expiresAt - Date.now()));
+}
+function hideCode() { codeBox.classList.remove('show'); clearTimeout(codeTimer); }
+
+let tvIp: string | undefined;
+const remote: RemoteHost = new RemoteHost({
+  tvName: (): string => msf.tvName || 'Samsung TV', store: { get: ls.get, set: ls.set },
+  ui: { showCode, hideCode, notice: (m) => toast(m, 2500) },
+  player: { state: remoteState, play: playRemote, command: remoteCommand },
+});
+function remoteStatusText() {
+  const n = remote.authedCount; const conn = n ? ` · ${n} telefon bağlı` : '';
+  if (msf.status === 'ready') return `Hazır (Smart View ${msf.detail})${conn}`;
+  if (msf.status === 'failed') return `Smart View yok · ters bağlantı ${rev.connected ? 'açık' : 'bekliyor'}${conn}`;
+  return 'Başlatılıyor…' + conn;
+}
+function onRemoteStatus() {
+  const s = document.getElementById('rm-status'); if (s) s.textContent = remoteStatusText();
+  const ip = document.getElementById('rm-ip'); if (ip) ip.textContent = tvIp || 'bilinmiyor';
+  const sw = document.querySelector('[data-k="s-sweep"] b'); if (sw) sw.textContent = rev.detail || '';
+}
+const msf: MsfTransport = new MsfTransport(remote, onRemoteStatus);
+const rev = new ReverseTransport(remote, onRemoteStatus, {
+  selfIp: () => tvIp, extra: () => (ls.get('ed.remote.extraPhones') || '').split(',').map((s) => s.trim()).filter(Boolean) });
+(async () => { await msf.start(); tvIp = msf.tvIp || await tizenIp(); rev.start(); onRemoteStatus(); })();
+setInterval(() => remote.notify(), 1000);
 
 // ---------- login
 function loginView() {
@@ -209,4 +300,4 @@ registerTvKeys();
   } else stack.push({ name: 'login' });
   render();
 })();
-(window as any).__ed = { stack, go, tabRoot, get player() { return player; } };
+(window as any).__ed = { stack, go, tabRoot, get player() { return player; }, remote, msf, rev };

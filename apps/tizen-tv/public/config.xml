@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <widget xmlns="http://www.w3.org/ns/widgets" xmlns:tizen="http://tizen.org/ns/widgets"
-        id="http://eclipsemuhendislik.com/EclipseDrama" version="1.0.0" viewmodes="maximized">
+        id="http://eclipsemuhendislik.com/EclipseDrama" version="1.1.0" viewmodes="maximized">
   <tizen:application id="EclDramaTV.EclipseDrama" package="EclDramaTV" required_version="6.0"/>
   <content src="index.html"/>
   <feature name="http://tizen.org/feature/screen.size.all"/>
@@ -9,6 +9,10 @@
   <tizen:privilege name="http://tizen.org/privilege/internet"/>
   <tizen:privilege name="http://tizen.org/privilege/tv.inputdevice"/>
   <tizen:privilege name="http://tizen.org/privilege/display"/>
+  <!-- Phone remote: Samsung Smart View (MSF) channel on the TV itself + local network to the phone -->
+  <tizen:privilege name="http://developer.samsung.com/privilege/network.public"/>
+  <!-- Phone remote volume buttons drive the TV volume (falls back to the player volume) -->
+  <tizen:privilege name="http://tizen.org/privilege/tv.audio"/>
   <tizen:profile name="tv-samsung"/>
   <!-- Server address is entered by the user on the login screen, so any origin must be reachable. -->
   <access origin="*" subdomains="true"/>

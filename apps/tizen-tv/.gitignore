@@ -5,3 +5,4 @@ dist
 screenshots-*.png
 e2e-results.json
 out
+e2e-remote-results.json

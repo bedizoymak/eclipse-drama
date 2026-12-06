@@ -30,6 +30,19 @@ npm run deploy -- <TV_IP>        # sdb connect + install + launch
 ## Uzaktan kumanda
 OK = seç/duraklat · ◀▶ = ±10 sn (hızlı basınca artar) · ▲▼ (oynatıcıda) = önceki/sonraki bölüm · Geri = çık · ⏪⏩ = ±30 sn · **Kırmızı** altyazı aç/kapat · **Yeşil** arka plan (bulanık/siyah) · **Sarı** altyazı boyutu.
 
+## iPhone ile kumanda (aynı Wi-Fi, sürüm 1.1.0)
+1. TV'de Eclipse Drama açık ve oturum açılmış olsun. Telefon ile TV aynı Wi-Fi ağında olmalı.
+2. iPhone'da bir bölümde **TV'de oynat**'a (veya oynatıcıdaki yayın simgesine ya da Ayarlar → **TV kumandası**'na) dokunun. iOS ilk seferde **Yerel Ağ** izni sorar: **İzin Ver**.
+3. Listeden TV'yi seçin; bulunamazsa TV'de **Ayarlar → "Bu TV'nin IP adresi"** satırındaki adresi telefona elle girin.
+4. Telefonda **TV'de kod göster** → TV'nin sağ üstünde 6 haneli kod çıkar → kodu telefona girin. Eşleşme bir kez yapılır; TV yalnızca eşleşmiş telefonların komutlarını kabul eder (5 yanlış denemede kod iptal olur, kod 2 dakika geçerlidir).
+5. Bazı TV'ler ilk bağlantıda "Bu cihaza izin verilsin mi?" diye sorabilir (Samsung Smart View, port 8002): kumandayla **İzin ver**.
+
+Nasıl çalışır: telefon yalnızca kontrol mesajı gönderir. Bölümü TV kendi oturumuyla bulur ve videoyu doğrudan Eclipse Drama sunucusundan çeker; telefon kilitlense veya ağdan çıksa da TV oynatmaya devam eder. Bağlantı yerel ağdadır, sunucu üzerinden aktarılmaz:
+- **Birincil yol:** TV'nin kendi Samsung Smart View (MSF) kanalı (`ws://<TV>:8001`, gerekirse `wss://<TV>:8002`).
+- **Yedek yol:** Smart View kapalıysa TV, telefona kendisi bağlanır (telefonda TV ekranı açıkken port 47811). TV'de **Ayarlar → "Ağda telefon ara"**.
+- Ses düğmeleri TV'nin sesini değiştirir (`tvaudiocontrol`); izin yoksa oynatıcının sesine düşer. Hız 0,5×–2× arası istenir; TV oynatıcısı uygulamazsa telefon bunu gösterir.
+- Eşleşmeleri kaldırmak: TV'de **Ayarlar → Eşleşmiş telefonlar**, telefonda **TV kumandası → Eşleşmiş TV'leri unut**.
+
 ## Sorun giderme
 - **Kurulum "Error -4 / signature" hatası**: sertifikadaki DUID TV ile uyuşmuyor → B adımını doğru DUID ile tekrarlayın.
 - **sdb connect başarısız**: PC IP'si TV'de doğru mu, TV yeniden başlatıldı mı, güvenlik duvarı 26101 portu.
