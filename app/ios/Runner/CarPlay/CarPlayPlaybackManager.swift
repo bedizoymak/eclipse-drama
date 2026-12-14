@@ -39,6 +39,7 @@ final class CarPlayPlaybackManager {
   private var loadGeneration = 0
   private var artwork: UIImage?
   private var commandsInstalled = false
+  private var lastLoggedSecond = -1
 
   private var observers: [UUID: (CarPlayNowPlaying?) -> Void] = [:]
 
@@ -111,6 +112,9 @@ final class CarPlayPlaybackManager {
     let drama = detail?.drama ?? requestedDrama
     queue = detail?.playableEpisodes ?? [episode]
     let start = startAtMs ?? resumePosition(dramaId: drama.id, episode: episode)
+    lastLoggedSecond = -1
+    CarPlayLog.event(
+      "PLAYBACK_REQUESTED", ["drama": drama.id, "episode": episode.id, "startMs": start])
 
     nowPlaying = CarPlayNowPlaying(
       drama: drama, episode: episode,
@@ -126,12 +130,14 @@ final class CarPlayPlaybackManager {
       authorization = auth
       recoveringFromFailure = false
       lastSavedMs = -1
+      CarPlayLog.event("PLAYBACK_AUTHORIZED", ["kind": auth.kind])
       video.load(url: auth.playerURL, startAt: Double(start) / 1000, autoplay: true)
       catalog.noteProgress(drama: drama, episode: episode, positionMs: start)
       startHistoryTimer()
       loadArtwork(for: drama, episode: episode, generation: generation)
     } catch {
       guard generation == loadGeneration else { return }
+      CarPlayLog.event("PLAYBACK_FAILED", ["reason": "\(error)"])
       nowPlaying = nil
       publish()
       onError?(strings.playbackFailed)
@@ -223,6 +229,13 @@ final class CarPlayPlaybackManager {
     np.positionSec = position
     if duration.isFinite, duration > 0 { np.durationSec = duration }
     nowPlaying = np
+    // Verification: one line per second for the first 15 s of each episode.
+    let second = Int(position)
+    if CarPlayLog.verificationMode, second != lastLoggedSecond, second <= 15, np.isPlaying {
+      lastLoggedSecond = second
+      CarPlayLog.event(
+        "PLAYER_TIME", ["t": String(format: "%.1f", position), "episode": np.episode.id])
+    }
     updateNowPlayingInfo()
     // Lists only need coarse progress; refresh them every 10 s.
     if Int(position) % 10 == 0 { for block in observers.values { block(nowPlaying) } }

@@ -24,6 +24,7 @@ final class CarPlayVideoPlayer: NSObject {
   private var pendingStart: Double = 0
   private var playWhenReady = true
   private(set) var currentURL: URL?
+  private let probe = CarPlayFrameProbe()
 
   override init() {
     player = AVPlayer()
@@ -80,6 +81,7 @@ final class CarPlayVideoPlayer: NSObject {
     playWhenReady = autoplay
     let item = AVPlayerItem(asset: AVURLAsset(url: url))
     item.preferredForwardBufferDuration = 10
+    probe.attach(to: item)
     itemObservations.append(
       item.observe(\.status, options: [.new]) { [weak self] item, _ in
         let status = item.status
@@ -136,8 +138,15 @@ final class CarPlayVideoPlayer: NSObject {
       } else if playWhenReady {
         player.play()
       }
+      let size = player.currentItem?.presentationSize ?? .zero
+      CarPlayLog.event(
+        "PLAYER_READY",
+        ["duration": String(format: "%.1f", duration), "width": Int(size.width), "height": Int(size.height)])
+      probe.capture(after: 3, player: player)
       onReady?(duration)
     case .failed:
+      CarPlayLog.event(
+        "PLAYER_FAILED", ["reason": player.currentItem?.error?.localizedDescription ?? "unknown"])
       onFailed?(position)
     default:
       break

@@ -70,13 +70,15 @@ workflows:
         submit_to_testflight: false
         submit_to_app_store: false
 
-  # Compiles the app with the CarPlay module for the iOS Simulator, opens the
-  # simulator's CarPlay display and saves screenshots. No signing secrets, no
-  # upload, nothing is published.
+  # Builds the app for the iOS Simulator with the CarPlay entitlement, then
+  # verifies CarPlay strictly: signed entitlements, scene connection, icon on
+  # the CarPlay home screen, catalog -> drama -> episode by tapping the car
+  # screen, playback and decoded video frames, with screenshots of each stage.
+  # A successful compile is not a pass. No signing secrets, no upload.
   ios-carplay-simulator:
-    name: Eclipse Drama CarPlay simulator build (no signing, no upload)
+    name: Eclipse Drama CarPlay simulator verification (no signing, no upload)
     instance_type: mac_mini_m2
-    max_build_duration: 45
+    max_build_duration: 60
     working_directory: app
     environment:
       xcode: latest
@@ -84,10 +86,9 @@ workflows:
       cocoapods: default
       vars:
         API_BASE: https://drama.eclipsemuhendislik.com
-        # Use Runner/RunnerCarPlaySimAudio.entitlements if the simulator hides video apps.
-        CARPLAY_SIM_ENTITLEMENTS: Runner/RunnerCarPlay.entitlements
-        # Optional, set when starting the build to see real content on the car
-        # screen (Debug builds only): ECLIPSE_CARPLAY_SERVER, ECLIPSE_CARPLAY_TOKEN
+        # Test session for the car screen: ECLIPSE_CARPLAY_PASSWORD (or
+        # ECLIPSE_CARPLAY_TOKEN) as a secure variable. Without it the
+        # "test_session" and content checks fail.
     scripts:
       - name: Flutter packages
         script: flutter pub get
@@ -101,14 +102,10 @@ workflows:
           xcodebuild -version
           # Only on this CI machine: the Runner target signs with the CarPlay
           # entitlement (a build-setting override would also hit the Swift packages).
-          cp "ios/$CARPLAY_SIM_ENTITLEMENTS" ios/Runner/Runner.entitlements
+          cp ios/Runner/RunnerCarPlay.entitlements ios/Runner/Runner.entitlements
           flutter build ios --simulator --debug --dart-define=API_BASE="$API_BASE"
-          APP=build/ios/iphonesimulator/Runner.app
-          plutil -p "$APP/Info.plist" | grep -A14 UIApplicationSceneManifest
-          codesign -d --entitlements - "$APP" || true
-      - name: Open the CarPlay display and take screenshots
-        script: bash ios/scripts/carplay_simulator_screens.sh
+      - name: Verify CarPlay on the simulator (strict)
+        script: bash ios/scripts/carplay_ci_verify.sh
     artifacts:
-      - build/ios/iphonesimulator/Runner.app
-      - carplay-screens/*
+      - carplay-screens/**
       - /tmp/xcodebuild_logs/*.log

@@ -48,6 +48,7 @@ final class CarPlayManager: NSObject {
     CarPlayPlaybackManager.shared.attach(catalog: catalog)
     CarPlayPlaybackManager.shared.onError = { [weak self] message in self?.showAlert(message) }
     configureNowPlaying()
+    CarPlayLog.event("SESSION", ["signedIn": session != nil])
     if session == nil {
       showSignedOut()
       return
@@ -81,9 +82,11 @@ final class CarPlayManager: NSObject {
       await home.rebuild()
       await categories.rebuild()
     } catch CarPlayAPIError.unauthorized {
+      CarPlayLog.event("HOME_ERROR", ["reason": "unauthorized"])
       session = nil
       showSignedOut()
     } catch {
+      CarPlayLog.event("HOME_ERROR", ["reason": "\(error)"])
       home.showError()
       showAlert(strings.errorTitle)
     }
@@ -109,6 +112,7 @@ final class CarPlayManager: NSObject {
   }
 
   private func showSignedOut() {
+    CarPlayLog.event("SIGNED_OUT_SHOWN")
     tabBar = nil
     strings = CarPlayStrings()
     let retry = CPListItem(
@@ -142,6 +146,7 @@ final class CarPlayManager: NSObject {
   func pushNowPlaying() {
     let nowPlaying = CPNowPlayingTemplate.shared
     if interfaceController.topTemplate === nowPlaying { return }
+    CarPlayLog.event("NOWPLAYING_SHOWN")
     interfaceController.pushTemplate(nowPlaying, animated: true, completion: nil)
   }
 

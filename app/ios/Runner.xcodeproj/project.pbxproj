@@ -30,6 +30,7 @@
 		EC0CA9000000000000000208 /* CarPlayPlaybackManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = EC0CA9000000000000000108 /* CarPlayPlaybackManager.swift */; };
 		EC0CA9000000000000000209 /* CarPlaySceneDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = EC0CA9000000000000000109 /* CarPlaySceneDelegate.swift */; };
 		EC0CA900000000000000020A /* CarPlayVideoPlayer.swift in Sources */ = {isa = PBXBuildFile; fileRef = EC0CA900000000000000010A /* CarPlayVideoPlayer.swift */; };
+		EC0CA9000000000000000220 /* CarPlayVerification.swift in Sources */ = {isa = PBXBuildFile; fileRef = EC0CA9000000000000000120 /* CarPlayVerification.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -96,6 +97,7 @@
 		EC0CA9000000000000000109 /* CarPlaySceneDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CarPlaySceneDelegate.swift; sourceTree = "<group>"; };
 		EC0CA900000000000000010A /* CarPlayVideoPlayer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CarPlayVideoPlayer.swift; sourceTree = "<group>"; };
 		EC0CA9000000000000000002 /* RunnerCarPlay.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = RunnerCarPlay.entitlements; sourceTree = "<group>"; };
+		EC0CA9000000000000000120 /* CarPlayVerification.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CarPlayVerification.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -218,6 +220,7 @@
 				EC0CA9000000000000000108 /* CarPlayPlaybackManager.swift */,
 				EC0CA9000000000000000109 /* CarPlaySceneDelegate.swift */,
 				EC0CA900000000000000010A /* CarPlayVideoPlayer.swift */,
+				EC0CA9000000000000000120 /* CarPlayVerification.swift */,
 			);
 			path = CarPlay;
 			sourceTree = "<group>";
@@ -437,6 +440,7 @@
 				EC0CA9000000000000000208 /* CarPlayPlaybackManager.swift in Sources */,
 				EC0CA9000000000000000209 /* CarPlaySceneDelegate.swift in Sources */,
 				EC0CA900000000000000020A /* CarPlayVideoPlayer.swift in Sources */,
+				EC0CA9000000000000000220 /* CarPlayVerification.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

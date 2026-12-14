@@ -139,6 +139,7 @@ final class CarPlayEpisodeController {
     drama: CPDrama, episode: CPEpisode, startAtMs: Int?, completion: @escaping () -> Void
   ) {
     let playback = CarPlayPlaybackManager.shared
+    CarPlayLog.event("EPISODE_SELECTED", ["drama": drama.id, "episode": episode.id])
     if let np = playback.nowPlaying, np.episode.id == episode.id, np.isPlaying, startAtMs == nil {
       // Selecting the playing row again shows the player rather than restarting.
       completion()

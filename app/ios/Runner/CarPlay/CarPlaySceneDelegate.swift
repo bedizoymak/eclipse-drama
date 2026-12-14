@@ -19,6 +19,12 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
     MainActor.assumeIsolated {
       let manager = CarPlayManager(interfaceController: interfaceController)
       self.manager = manager
+      CarPlayLog.event(
+        "SCENE_CONNECTED",
+        [
+          "videoSupported": manager.videoPlaybackSupported,
+          "scale": interfaceController.carTraitCollection.displayScale,
+        ])
       manager.connect()
     }
   }
@@ -31,6 +37,7 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
     MainActor.assumeIsolated {
       (manager as? CarPlayManager)?.disconnect()
       manager = nil
+      CarPlayLog.event("SCENE_DISCONNECTED")
     }
   }
 

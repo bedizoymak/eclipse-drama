@@ -16,6 +16,7 @@ final class CarPlayDramaDetailController {
   }
 
   func show() {
+    CarPlayLog.event("DRAMA_OPENED", ["drama": drama.id])
     let template = CPListTemplate(title: drama.title, sections: [])
     template.setLoading(true)
     manager.push(template)
@@ -28,6 +29,7 @@ final class CarPlayDramaDetailController {
     do {
       detail = try await manager.catalog.detail(for: drama.id, forceReload: true)
     } catch {
+      CarPlayLog.event("DRAMA_ERROR", ["drama": drama.id, "reason": "\(error)"])
       template.setLoading(false)
       template.emptyViewTitleVariants = [s.errorTitle]
       template.updateSections([])
@@ -74,5 +76,15 @@ final class CarPlayDramaDetailController {
     template.setLoading(false)
     template.emptyViewTitleVariants = [s.emptyTitle]
     template.updateSections(CarPlayPosterRow.clamp(sections))
+    let firstReady = sections.flatMap { $0.items }.compactMap { $0 as? CPListItem }
+      .first { $0.isEnabled && $0.userInfo != nil }
+    CarPlayLog.event(
+      "DRAMA_SHOWN",
+      [
+        "drama": detail.drama.id, "episodes": allEpisodes.count,
+        "ready": detail.playableEpisodes.count, "seasons": seasons.count,
+      ])
+    // The visible text of the first playable episode row: the CI taps it.
+    CarPlayLog.debug("DRAMA_EPISODE_ROW", ["text": firstReady?.text ?? ""])
   }
 }

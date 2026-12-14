@@ -50,6 +50,22 @@ final class CarPlayHomeController {
     template.setLoading(false)
     template.emptyViewTitleVariants = [s.emptyTitle]
     template.updateSections(CarPlayPosterRow.clamp(sections))
+    CarPlayLog.event(
+      "HOME_READY",
+      [
+        "dramas": catalog.dramas.count, "favorites": catalog.favorites.count,
+        "history": catalog.history.count, "sections": sections.count,
+      ])
+    // Titles shown on Home (cards and rows): the CI looks for one of these to tap.
+    CarPlayLog.debug(
+      "HOME_TITLES",
+      [
+        "titles": (catalog.favorites + catalog.newestDramas + catalog.dramas)
+          .reduce(into: [String]()) { list, drama in
+            if !list.contains(drama.title) { list.append(drama.title) }
+          }
+          .prefix(12).joined(separator: "|")
+      ])
   }
 
   /// One row per drama with a remembered episode, newest first. Selecting a row
