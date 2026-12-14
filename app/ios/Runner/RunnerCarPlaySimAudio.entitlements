@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- SIMULATOR TEST ONLY. Never used for device, TestFlight or App Store builds.
+	     If a simulator's CarPlay display hides video apps (no "video in car"
+	     support), this lets CI still open and screenshot the same CarPlay screens.
+	     Playback then runs audio-only, which is exactly what CarPlay does while
+	     a real car is driving. -->
+	<key>com.apple.developer.carplay-audio</key>
+	<true/>
+</dict>
+</plist>

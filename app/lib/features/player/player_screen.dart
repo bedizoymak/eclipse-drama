@@ -8,6 +8,7 @@ import 'package:video_player/video_player.dart';
 
 import '../../app/app_runtime.dart';
 import '../../core/api/models.dart';
+import '../../core/carplay/carplay_bridge.dart';
 import '../../core/i18n/app_strings.dart';
 import '../../theme/eclipse_theme.dart';
 import '../tv/tv_remote.dart';
@@ -120,6 +121,7 @@ class _PlayerScreenState extends State<PlayerScreen>
   static const speeds = [1.0, 1.25, 1.5, 2.0];
   Timer? progressTimer;
   bool initialized = false;
+  StreamSubscription<CarPlayEvent>? _carPlay;
 
   @override
   void initState() {
@@ -140,6 +142,13 @@ class _PlayerScreenState extends State<PlayerScreen>
     pageController = PageController(initialPage: index);
     progressTimer =
         Timer.periodic(const Duration(seconds: 5), (_) => _saveProgress());
+    // Playback started on the car screen: stop here so only one plays.
+    _carPlay = CarPlayBridge.instance.events.listen((event) {
+      if (event != CarPlayEvent.playbackStarted || !mounted) return;
+      _holdEnd();
+      sessions[feed[index].episodeId]?.controller?.pause();
+      _saveProgress();
+    });
   }
 
   @override
@@ -166,6 +175,7 @@ class _PlayerScreenState extends State<PlayerScreen>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     progressTimer?.cancel();
+    _carPlay?.cancel();
     overlayTimer?.cancel();
     hold?.timer?.cancel();
     hold = null;

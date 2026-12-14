@@ -16,6 +16,7 @@ workflows:
       vars:
         BUNDLE_ID: com.eclipsemuhendislik.drama
         API_BASE: https://drama.eclipsemuhendislik.com
+        CARPLAY_ENTITLEMENT_GRANTED: "false"
     scripts:
       - name: Flutter packages
         script: flutter pub get
@@ -23,6 +24,19 @@ workflows:
         script: |
           flutter analyze --no-fatal-infos
           flutter test
+      - name: CarPlay entitlement (only after Apple granted it to this App ID)
+        script: |
+          set -euo pipefail
+          # Default off: TestFlight builds must keep signing until Apple approves
+          # com.apple.developer.carplay-video (docs/CARPLAY.md). After approval,
+          # enable the capability on the App ID, then start the build with
+          # CARPLAY_ENTITLEMENT_GRANTED=true; the profile created below includes it.
+          if [ "${CARPLAY_ENTITLEMENT_GRANTED:-false}" = "true" ]; then
+            cp ios/Runner/RunnerCarPlay.entitlements ios/Runner/Runner.entitlements
+            echo "CarPlay video entitlement ON"
+          else
+            echo "CarPlay video entitlement OFF (not granted yet)"
+          fi
       - name: App Store signing (reuses the team's Apple Distribution certificate, creates the profile)
         script: |
           set -euo pipefail
@@ -55,3 +69,45 @@ workflows:
         issuer_id: $APP_STORE_CONNECT_ISSUER_ID
         submit_to_testflight: false
         submit_to_app_store: false
+
+  # Compiles the app with the CarPlay module for the iOS Simulator, opens the
+  # simulator's CarPlay display and saves screenshots. No signing secrets, no
+  # upload, nothing is published.
+  ios-carplay-simulator:
+    name: Eclipse Drama CarPlay simulator build (no signing, no upload)
+    instance_type: mac_mini_m2
+    max_build_duration: 45
+    working_directory: app
+    environment:
+      xcode: latest
+      flutter: stable
+      cocoapods: default
+      vars:
+        API_BASE: https://drama.eclipsemuhendislik.com
+        # Use Runner/RunnerCarPlaySimAudio.entitlements if the simulator hides video apps.
+        CARPLAY_SIM_ENTITLEMENTS: Runner/RunnerCarPlay.entitlements
+        # Optional, set when starting the build to see real content on the car
+        # screen (Debug builds only): ECLIPSE_CARPLAY_SERVER, ECLIPSE_CARPLAY_TOKEN
+    scripts:
+      - name: Flutter packages
+        script: flutter pub get
+      - name: Analyze and test
+        script: |
+          flutter analyze --no-fatal-infos
+          flutter test
+      - name: Build for the iOS Simulator with the CarPlay entitlement
+        script: |
+          set -euo pipefail
+          xcodebuild -version
+          # FLUTTER_XCODE_* variables are passed to xcodebuild as build settings.
+          FLUTTER_XCODE_CODE_SIGN_ENTITLEMENTS="$CARPLAY_SIM_ENTITLEMENTS" \
+            flutter build ios --simulator --debug --dart-define=API_BASE="$API_BASE"
+          APP=build/ios/iphonesimulator/Runner.app
+          plutil -p "$APP/Info.plist" | grep -A14 UIApplicationSceneManifest
+          codesign -d --entitlements - "$APP" || true
+      - name: Open the CarPlay display and take screenshots
+        script: bash ios/scripts/carplay_simulator_screens.sh
+    artifacts:
+      - build/ios/iphonesimulator/Runner.app
+      - carplay-screens/*
+      - /tmp/xcodebuild_logs/*.log

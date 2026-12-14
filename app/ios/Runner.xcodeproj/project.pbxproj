@@ -19,6 +19,17 @@
 		97C146FE1CF9000F007C117D /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 97C146FD1CF9000F007C117D /* Assets.xcassets */; };
 		97C147011CF9000F007C117D /* LaunchScreen.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 97C146FF1CF9000F007C117D /* LaunchScreen.storyboard */; };
 		9B1D3AAF385BA76DCF2601FC /* libPods-RunnerTests.a in Frameworks */ = {isa = PBXBuildFile; fileRef = 05D3035791CA8171FDD86248 /* libPods-RunnerTests.a */; };
+		EC0CA9000000000000000200 /* CarPlayCatalog.swift in Sources */ = {isa = PBXBuildFile; fileRef = EC0CA9000000000000000100 /* CarPlayCatalog.swift */; };
+		EC0CA9000000000000000201 /* CarPlayCategoryController.swift in Sources */ = {isa = PBXBuildFile; fileRef = EC0CA9000000000000000101 /* CarPlayCategoryController.swift */; };
+		EC0CA9000000000000000202 /* CarPlayConfiguration.swift in Sources */ = {isa = PBXBuildFile; fileRef = EC0CA9000000000000000102 /* CarPlayConfiguration.swift */; };
+		EC0CA9000000000000000203 /* CarPlayDramaDetailController.swift in Sources */ = {isa = PBXBuildFile; fileRef = EC0CA9000000000000000103 /* CarPlayDramaDetailController.swift */; };
+		EC0CA9000000000000000204 /* CarPlayEpisodeController.swift in Sources */ = {isa = PBXBuildFile; fileRef = EC0CA9000000000000000104 /* CarPlayEpisodeController.swift */; };
+		EC0CA9000000000000000205 /* CarPlayHomeController.swift in Sources */ = {isa = PBXBuildFile; fileRef = EC0CA9000000000000000105 /* CarPlayHomeController.swift */; };
+		EC0CA9000000000000000206 /* CarPlayImageLoader.swift in Sources */ = {isa = PBXBuildFile; fileRef = EC0CA9000000000000000106 /* CarPlayImageLoader.swift */; };
+		EC0CA9000000000000000207 /* CarPlayManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = EC0CA9000000000000000107 /* CarPlayManager.swift */; };
+		EC0CA9000000000000000208 /* CarPlayPlaybackManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = EC0CA9000000000000000108 /* CarPlayPlaybackManager.swift */; };
+		EC0CA9000000000000000209 /* CarPlaySceneDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = EC0CA9000000000000000109 /* CarPlaySceneDelegate.swift */; };
+		EC0CA900000000000000020A /* CarPlayVideoPlayer.swift in Sources */ = {isa = PBXBuildFile; fileRef = EC0CA900000000000000010A /* CarPlayVideoPlayer.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -73,6 +84,18 @@
 		AF202DC57C466CE2C8287B15 /* libPods-Runner.a */ = {isa = PBXFileReference; explicitFileType = archive.ar; includeInIndex = 0; path = "libPods-Runner.a"; sourceTree = BUILT_PRODUCTS_DIR; };
 		CE50E5BAB840E98F767A19B9 /* Pods-RunnerTests.debug.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-RunnerTests.debug.xcconfig"; path = "Target Support Files/Pods-RunnerTests/Pods-RunnerTests.debug.xcconfig"; sourceTree = "<group>"; };
 		DAC328FC52A5E963B7EFC8C5 /* Pods-RunnerTests.release.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-RunnerTests.release.xcconfig"; path = "Target Support Files/Pods-RunnerTests/Pods-RunnerTests.release.xcconfig"; sourceTree = "<group>"; };
+		EC0CA9000000000000000100 /* CarPlayCatalog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CarPlayCatalog.swift; sourceTree = "<group>"; };
+		EC0CA9000000000000000101 /* CarPlayCategoryController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CarPlayCategoryController.swift; sourceTree = "<group>"; };
+		EC0CA9000000000000000102 /* CarPlayConfiguration.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CarPlayConfiguration.swift; sourceTree = "<group>"; };
+		EC0CA9000000000000000103 /* CarPlayDramaDetailController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CarPlayDramaDetailController.swift; sourceTree = "<group>"; };
+		EC0CA9000000000000000104 /* CarPlayEpisodeController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CarPlayEpisodeController.swift; sourceTree = "<group>"; };
+		EC0CA9000000000000000105 /* CarPlayHomeController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CarPlayHomeController.swift; sourceTree = "<group>"; };
+		EC0CA9000000000000000106 /* CarPlayImageLoader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CarPlayImageLoader.swift; sourceTree = "<group>"; };
+		EC0CA9000000000000000107 /* CarPlayManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CarPlayManager.swift; sourceTree = "<group>"; };
+		EC0CA9000000000000000108 /* CarPlayPlaybackManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CarPlayPlaybackManager.swift; sourceTree = "<group>"; };
+		EC0CA9000000000000000109 /* CarPlaySceneDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CarPlaySceneDelegate.swift; sourceTree = "<group>"; };
+		EC0CA900000000000000010A /* CarPlayVideoPlayer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CarPlayVideoPlayer.swift; sourceTree = "<group>"; };
+		EC0CA9000000000000000002 /* RunnerCarPlay.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = RunnerCarPlay.entitlements; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -150,7 +173,9 @@
 				74858FAE1ED2DC5600515810 /* AppDelegate.swift */,
 				7884E8672EC3CC0400C636F2 /* SceneDelegate.swift */,
 				8A3F4D0F2EC9D97000C4905E /* PrivacyInfo.xcprivacy */,
+				EC0CA9000000000000000001 /* CarPlay */,
 				87C320922DF001C900C4905E /* Runner.entitlements */,
+				EC0CA9000000000000000002 /* RunnerCarPlay.entitlements */,
 				74858FAD1ED2DC5600515810 /* Runner-Bridging-Header.h */,
 			);
 			path = Runner;
@@ -177,6 +202,24 @@
 				05D3035791CA8171FDD86248 /* libPods-RunnerTests.a */,
 			);
 			name = Frameworks;
+			sourceTree = "<group>";
+		};
+		EC0CA9000000000000000001 /* CarPlay */ = {
+			isa = PBXGroup;
+			children = (
+				EC0CA9000000000000000100 /* CarPlayCatalog.swift */,
+				EC0CA9000000000000000101 /* CarPlayCategoryController.swift */,
+				EC0CA9000000000000000102 /* CarPlayConfiguration.swift */,
+				EC0CA9000000000000000103 /* CarPlayDramaDetailController.swift */,
+				EC0CA9000000000000000104 /* CarPlayEpisodeController.swift */,
+				EC0CA9000000000000000105 /* CarPlayHomeController.swift */,
+				EC0CA9000000000000000106 /* CarPlayImageLoader.swift */,
+				EC0CA9000000000000000107 /* CarPlayManager.swift */,
+				EC0CA9000000000000000108 /* CarPlayPlaybackManager.swift */,
+				EC0CA9000000000000000109 /* CarPlaySceneDelegate.swift */,
+				EC0CA900000000000000010A /* CarPlayVideoPlayer.swift */,
+			);
+			path = CarPlay;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -383,6 +426,17 @@
 				74858FAF1ED2DC5600515810 /* AppDelegate.swift in Sources */,
 				1498D2341E8E89220040F4C2 /* GeneratedPluginRegistrant.m in Sources */,
 				7884E8682EC3CC0700C636F2 /* SceneDelegate.swift in Sources */,
+				EC0CA9000000000000000200 /* CarPlayCatalog.swift in Sources */,
+				EC0CA9000000000000000201 /* CarPlayCategoryController.swift in Sources */,
+				EC0CA9000000000000000202 /* CarPlayConfiguration.swift in Sources */,
+				EC0CA9000000000000000203 /* CarPlayDramaDetailController.swift in Sources */,
+				EC0CA9000000000000000204 /* CarPlayEpisodeController.swift in Sources */,
+				EC0CA9000000000000000205 /* CarPlayHomeController.swift in Sources */,
+				EC0CA9000000000000000206 /* CarPlayImageLoader.swift in Sources */,
+				EC0CA9000000000000000207 /* CarPlayManager.swift in Sources */,
+				EC0CA9000000000000000208 /* CarPlayPlaybackManager.swift in Sources */,
+				EC0CA9000000000000000209 /* CarPlaySceneDelegate.swift in Sources */,
+				EC0CA900000000000000020A /* CarPlayVideoPlayer.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

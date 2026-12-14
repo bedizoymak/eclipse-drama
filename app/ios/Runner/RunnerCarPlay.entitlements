@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- CarPlay video app. Only used once Apple has granted this entitlement to
+	     the App ID (see docs/CARPLAY.md); Runner.entitlements stays the default
+	     so TestFlight builds keep signing until then. -->
+	<key>com.apple.developer.carplay-video</key>
+	<true/>
+</dict>
+</plist>

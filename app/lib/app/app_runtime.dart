@@ -5,6 +5,7 @@ import 'package:flutter/widgets.dart';
 import '../core/api/api_client.dart';
 import '../core/api/models.dart';
 import '../core/cache/video_cache.dart';
+import '../core/carplay/carplay_bridge.dart';
 import '../core/i18n/app_strings.dart';
 import '../features/tv/tv_remote.dart';
 
@@ -32,6 +33,9 @@ class AppRuntime extends ChangeNotifier {
   Timer? _autoRefresh;
   bool _disposed = false;
 
+  /// Watch history saved from the car screen refreshes Continue Watching here.
+  StreamSubscription<CarPlayEvent>? _carPlay;
+
   /// Phone -> Samsung TV remote (created on first use).
   TvRemote get tv => _tv ??= TvRemote();
   TvRemote? _tv;
@@ -54,6 +58,12 @@ class AppRuntime extends ChangeNotifier {
   String url(String? raw) => client.resolveUrl(raw ?? '');
 
   Future<void> bootstrap() async {
+    _carPlay ??= CarPlayBridge.instance.events.listen((event) {
+      if (event != CarPlayEvent.historyChanged || _disposed) return;
+      _loadLibrary().then((_) {
+        if (!_disposed) notifyListeners();
+      });
+    });
     loading = true;
     error = null;
     notifyListeners();
@@ -100,6 +110,7 @@ class AppRuntime extends ChangeNotifier {
   void dispose() {
     _disposed = true;
     _autoRefresh?.cancel();
+    _carPlay?.cancel();
     _tv?.dispose();
     super.dispose();
   }
