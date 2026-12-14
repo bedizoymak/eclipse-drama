@@ -99,9 +99,10 @@ workflows:
         script: |
           set -euo pipefail
           xcodebuild -version
-          # FLUTTER_XCODE_* variables are passed to xcodebuild as build settings.
-          FLUTTER_XCODE_CODE_SIGN_ENTITLEMENTS="$CARPLAY_SIM_ENTITLEMENTS" \
-            flutter build ios --simulator --debug --dart-define=API_BASE="$API_BASE"
+          # Only on this CI machine: the Runner target signs with the CarPlay
+          # entitlement (a build-setting override would also hit the Swift packages).
+          cp "ios/$CARPLAY_SIM_ENTITLEMENTS" ios/Runner/Runner.entitlements
+          flutter build ios --simulator --debug --dart-define=API_BASE="$API_BASE"
           APP=build/ios/iphonesimulator/Runner.app
           plutil -p "$APP/Info.plist" | grep -A14 UIApplicationSceneManifest
           codesign -d --entitlements - "$APP" || true
