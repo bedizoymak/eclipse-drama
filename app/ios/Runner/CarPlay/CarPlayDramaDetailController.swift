@@ -49,7 +49,14 @@ final class CarPlayDramaDetailController {
     var sections: [CPListSection] = []
 
     if #available(iOS 26.4, *) {
-      let posterSize = CPThumbnailImage.maximumImageSize(forAspectRatio: 2.0 / 3.0)
+      // The size query exists from iOS 27; before that, a 2:3 poster the
+      // header scales down on its own.
+      let posterSize: CGSize
+      if #available(iOS 27.0, *) {
+        posterSize = CPThumbnailImage.maximumImageSize(forAspectRatio: 2.0 / 3.0)
+      } else {
+        posterSize = CGSize(width: 240, height: 360)
+      }
       let poster = await CarPlayImageLoader.shared.image(
         for: detail.drama.posterURL, maxSize: posterSize, scale: scale)
       template.listHeader = manager.episodes.detailsHeader(detail: detail, poster: poster)
