@@ -217,8 +217,25 @@ record simulator capability INFO "device $DEVICE ($RUNTIME)"
 
 xcrun simctl shutdown "$DEVICE" >/dev/null 2>&1 || true
 xcrun simctl boot "$DEVICE" >/dev/null 2>&1 || true
-open -a Simulator --args -CurrentDeviceUDID "$DEVICE"
+# Launch Simulator.app by path: on CI images with several Xcodes it is often
+# not registered with Launch Services, so `open -a Simulator` fails.
+SIM_APP="$(xcode-select -p)/Applications/Simulator.app"
+if [ -d "$SIM_APP" ]; then
+  open -a "$SIM_APP" --args -CurrentDeviceUDID "$DEVICE"
+else
+  open -b com.apple.iphonesimulator --args -CurrentDeviceUDID "$DEVICE"
+fi
 xcrun simctl bootstatus "$DEVICE" -b >/dev/null
+SIM_RUNNING=no
+for _ in $(seq 1 30); do
+  if pgrep -x Simulator >/dev/null 2>&1; then SIM_RUNNING=yes; break; fi
+  sleep 1
+done
+if [ "$SIM_RUNNING" = yes ]; then
+  record simulator_app capability PASS "Simulator.app running ($SIM_APP)"
+else
+  record simulator_app capability FAIL "Simulator.app did not start ($SIM_APP)"
+fi
 xcrun simctl uninstall "$DEVICE" "$BUNDLE_ID" >/dev/null 2>&1 || true
 xcrun simctl install "$DEVICE" "$APP"
 
@@ -241,7 +258,7 @@ UI_TRUSTED=$("$UI" trusted | sed 's/AX_TRUSTED=//')
 if [ "$UI_TRUSTED" = "true" ]; then
   record ui_input capability PASS "accessibility permission available: menus and taps can be sent"
 else
-  record ui_input capability UNSUPPORTED "no accessibility permission on this machine: cannot open menus or tap"
+  record ui_input capability UNSUPPORTED "no accessibility permission on this machine: cannot open menus or tap${CARPLAY_PERMISSIONS_SUMMARY:+ ($CARPLAY_PERMISSIONS_SUMMARY)}"
 fi
 
 DISPLAY_OK=no
@@ -256,6 +273,8 @@ done
 "$UI" windows > "$OUT/windows.json" 2>/dev/null || true
 if [ "$DISPLAY_OK" = yes ]; then
   record carplay_display required PASS "CarPlay display captured (01-carplay-home.png)"
+elif [ "$SIM_RUNNING" != yes ]; then
+  record carplay_display required FAIL "Simulator.app is not running, so no CarPlay window could be opened"
 elif [ "$UI_TRUSTED" != "true" ]; then
   record carplay_display required UNSUPPORTED "CarPlay window could not be opened without UI permission"
 else

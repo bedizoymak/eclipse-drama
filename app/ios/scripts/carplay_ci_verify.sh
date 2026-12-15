@@ -17,6 +17,11 @@ if ! swiftc -O -o build/carplay_ui ios/scripts/carplay_ui.swift > "$OUT/carplay_
   exit 1
 fi
 
+# Disposable CI machine only: let the helper drive Simulator.app.
+bash ios/scripts/carplay_ci_permissions.sh build/carplay_ui "$OUT"
+CARPLAY_PERMISSIONS_SUMMARY=$(sed -n 's/^SUMMARY: //p' "$OUT/permissions.txt" | tail -1)
+export CARPLAY_PERMISSIONS_SUMMARY
+
 bash ios/scripts/carplay_verify.sh video "$OUT/video"
 RC=$?
 REPORTS="$OUT/video/report.md"
