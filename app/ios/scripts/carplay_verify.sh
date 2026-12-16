@@ -217,24 +217,50 @@ record simulator capability INFO "device $DEVICE ($RUNTIME)"
 
 xcrun simctl shutdown "$DEVICE" >/dev/null 2>&1 || true
 xcrun simctl boot "$DEVICE" >/dev/null 2>&1 || true
-# Launch Simulator.app by path: on CI images with several Xcodes it is often
-# not registered with Launch Services, so `open -a Simulator` fails.
-SIM_APP="$(xcode-select -p)/Applications/Simulator.app"
-if [ -d "$SIM_APP" ]; then
-  open -a "$SIM_APP" --args -CurrentDeviceUDID "$DEVICE"
-else
-  open -b com.apple.iphonesimulator --args -CurrentDeviceUDID "$DEVICE"
+# Find Simulator.app by path: on CI images with several Xcodes it is not
+# registered with Launch Services (`open -a Simulator` and `open -b` fail),
+# and its place inside Xcode can differ between releases.
+DEV_DIR=$(xcode-select -p)
+XCODE_APP=$(dirname "$(dirname "$DEV_DIR")")
+{
+  echo "xcode-select: $DEV_DIR"
+  echo "--- $DEV_DIR/Applications"; ls -la "$DEV_DIR/Applications" 2>&1
+  echo "--- Simulator.app candidates"
+  find "$XCODE_APP" -maxdepth 6 -type d -name 'Simulator.app' 2>/dev/null
+  find /Applications -maxdepth 3 -type d -name 'Simulator.app' 2>/dev/null
+  find /Library/Developer -maxdepth 4 -type d -name 'Simulator.app' 2>/dev/null
+} > "$OUT/simulator-app.txt"
+SIM_APP=""
+for candidate in "$DEV_DIR/Applications/Simulator.app" "$XCODE_APP/Contents/Applications/Simulator.app" \
+                 /Applications/Simulator.app \
+                 $(sed -n '/^--- Simulator.app candidates/,$p' "$OUT/simulator-app.txt" | grep '/Simulator.app$'); do
+  if [ -x "$candidate/Contents/MacOS/Simulator" ]; then SIM_APP="$candidate"; break; fi
+done
+
+sim_running() { pgrep -x Simulator >/dev/null 2>&1; }
+wait_sim() {
+  for _ in $(seq 1 "$1"); do sim_running && return 0; sleep 1; done
+  return 1
+}
+
+SIM_RUNNING=no
+if [ -n "$SIM_APP" ]; then
+  open -a "$SIM_APP" --args -CurrentDeviceUDID "$DEVICE" >> "$OUT/simulator-app.txt" 2>&1 || true
+  if ! wait_sim 15; then
+    # Launch Services refused: start the app binary directly.
+    nohup "$SIM_APP/Contents/MacOS/Simulator" -CurrentDeviceUDID "$DEVICE" \
+      >> "$OUT/simulator-app.txt" 2>&1 &
+  fi
 fi
 xcrun simctl bootstatus "$DEVICE" -b >/dev/null
-SIM_RUNNING=no
-for _ in $(seq 1 30); do
-  if pgrep -x Simulator >/dev/null 2>&1; then SIM_RUNNING=yes; break; fi
-  sleep 1
-done
+if wait_sim 30; then SIM_RUNNING=yes; fi
 if [ "$SIM_RUNNING" = yes ]; then
   record simulator_app capability PASS "Simulator.app running ($SIM_APP)"
+elif [ -z "$SIM_APP" ]; then
+  SIM_RUNNING=missing
+  record simulator_app capability UNSUPPORTED "Simulator.app is not installed on this CI image (searched $XCODE_APP, /Applications, /Library/Developer; see simulator-app.txt)"
 else
-  record simulator_app capability FAIL "Simulator.app did not start ($SIM_APP)"
+  record simulator_app capability FAIL "Simulator.app did not start ($SIM_APP; see simulator-app.txt)"
 fi
 xcrun simctl uninstall "$DEVICE" "$BUNDLE_ID" >/dev/null 2>&1 || true
 xcrun simctl install "$DEVICE" "$APP"
@@ -273,6 +299,8 @@ done
 "$UI" windows > "$OUT/windows.json" 2>/dev/null || true
 if [ "$DISPLAY_OK" = yes ]; then
   record carplay_display required PASS "CarPlay display captured (01-carplay-home.png)"
+elif [ "$SIM_RUNNING" = missing ]; then
+  record carplay_display required UNSUPPORTED "this CI image has no Simulator.app, so no CarPlay window can be opened"
 elif [ "$SIM_RUNNING" != yes ]; then
   record carplay_display required FAIL "Simulator.app is not running, so no CarPlay window could be opened"
 elif [ "$UI_TRUSTED" != "true" ]; then
