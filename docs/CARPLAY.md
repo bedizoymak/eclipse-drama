@@ -54,6 +54,15 @@ imzalı bir derlemeye eklenirse provisioning profile ile eşleşmez ve
 derleme/yükleme başarısız olur. Bu yüzden Codemagic'te `CARPLAY_ENTITLEMENT_GRANTED`
 değişkeni varsayılan olarak `false`'tur.
 
+**Başvuru:** 2026-12-16'da Apple'ın resmî CarPlay formuyla (App Type: Video) gönderildi,
+CarPlay Entitlement Addendum Bediz'in onayıyla kabul edildi. Request ID: `GL93N9R24Z`.
+Başvuru anında App ID'de CarPlay Video yetkisi yoktu (yalnızca In-App Purchase açıktı).
+Apple'ın onay e-postası gelene kadar `CARPLAY_ENTITLEMENT_GRANTED` `false` kalır.
+
+`ios-testflight-internal` iş akışındaki **Verify the signed IPA entitlements (CarPlay)**
+adımı, dışa aktarılan IPA'nın imzasını ve gömülü profilini okur. Bayrak `true` iken
+ikisinden birinde `com.apple.developer.carplay-video` yoksa yüklemeden önce durur.
+
 ## Apple Developer hesabında yapılacaklar (Bediz)
 
 1. https://developer.apple.com/carplay adresinde **Request a CarPlay entitlement**
