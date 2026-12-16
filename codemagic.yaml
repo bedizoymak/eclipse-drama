@@ -16,7 +16,7 @@ workflows:
       vars:
         BUNDLE_ID: com.eclipsemuhendislik.drama
         API_BASE: https://drama.eclipsemuhendislik.com
-        CARPLAY_ENTITLEMENT_GRANTED: "false"
+        CARPLAY_ENTITLEMENT_GRANTED: "true"
     scripts: &release_scripts
       - name: Flutter packages
         script: flutter pub get
