@@ -7,7 +7,7 @@ workflows:
     instance_type: mac_mini_m2
     max_build_duration: 40
     working_directory: app
-    environment:
+    environment: &release_environment
       xcode: latest
       flutter: stable
       cocoapods: default
@@ -17,7 +17,7 @@ workflows:
         BUNDLE_ID: com.eclipsemuhendislik.drama
         API_BASE: https://drama.eclipsemuhendislik.com
         CARPLAY_ENTITLEMENT_GRANTED: "false"
-    scripts:
+    scripts: &release_scripts
       - name: Flutter packages
         script: flutter pub get
       - name: Analyze and test
@@ -90,7 +90,7 @@ workflows:
           else
             echo "CarPlay flag is off: this IPA has no CarPlay entitlement and will not appear in CarPlay."
           fi
-    artifacts:
+    artifacts: &release_artifacts
       - build/ios/ipa/*.ipa
       - build/ios/ipa/verify/*.plist
       - /tmp/xcodebuild_logs/*.log
@@ -101,6 +101,19 @@ workflows:
         issuer_id: $APP_STORE_CONNECT_ISSUER_ID
         submit_to_testflight: false
         submit_to_app_store: false
+
+  # Same signed Release IPA and the same signed-entitlement check as
+  # ios-testflight-internal, but with no publishing: nothing is uploaded to
+  # App Store Connect. Used to prove the CarPlay signing before Bediz approves
+  # a TestFlight upload.
+  ios-release-signing-check:
+    name: Eclipse Drama signed Release IPA check (no upload)
+    instance_type: mac_mini_m2
+    max_build_duration: 40
+    working_directory: app
+    environment: *release_environment
+    scripts: *release_scripts
+    artifacts: *release_artifacts
 
   # Builds the app for the iOS Simulator with the CarPlay entitlement, then
   # verifies CarPlay strictly: signed entitlements, scene connection, icon on
