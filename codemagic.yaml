@@ -59,8 +59,40 @@ workflows:
           flutter build ipa --release --build-number="$BUILD_NUMBER" \
             --dart-define=API_BASE="$API_BASE" \
             --export-options-plist="$HOME/export_options.plist"
+      - name: Verify the signed IPA entitlements (CarPlay)
+        script: |
+          set -euo pipefail
+          # Reads what was actually signed into the exported IPA, not the
+          # project files. With CARPLAY_ENTITLEMENT_GRANTED=true the build stops
+          # here (before any upload) unless both the app signature and the
+          # embedded App Store profile carry com.apple.developer.carplay-video.
+          IPA=$(ls build/ios/ipa/*.ipa | head -1)
+          WORK=$(mktemp -d)
+          unzip -q "$IPA" -d "$WORK"
+          APP=$(ls -d "$WORK"/Payload/*.app | head -1)
+          mkdir -p build/ios/ipa/verify
+          codesign -d --entitlements - --xml "$APP" > build/ios/ipa/verify/signed-entitlements.plist 2>/dev/null
+          security cms -D -i "$APP/embedded.mobileprovision" > build/ios/ipa/verify/embedded-profile.plist
+          plutil -extract Entitlements xml1 -o build/ios/ipa/verify/profile-entitlements.plist build/ios/ipa/verify/embedded-profile.plist
+          has_key() { /usr/libexec/PlistBuddy -c "Print :com.apple.developer.carplay-video" "$1" >/dev/null 2>&1; }
+          SIGNED=no; PROFILE=no
+          has_key build/ios/ipa/verify/signed-entitlements.plist && SIGNED=yes
+          has_key build/ios/ipa/verify/profile-entitlements.plist && PROFILE=yes
+          echo "Signed app entitlements:"; plutil -p build/ios/ipa/verify/signed-entitlements.plist
+          echo "Profile: $(/usr/libexec/PlistBuddy -c 'Print :Name' build/ios/ipa/verify/embedded-profile.plist), expires $(/usr/libexec/PlistBuddy -c 'Print :ExpirationDate' build/ios/ipa/verify/embedded-profile.plist)"
+          echo "carplay-video in app signature: $SIGNED, in embedded profile: $PROFILE"
+          if [ "${CARPLAY_ENTITLEMENT_GRANTED:-false}" = "true" ]; then
+            if [ "$SIGNED" != yes ] || [ "$PROFILE" != yes ]; then
+              echo "FAIL: CarPlay video entitlement missing from the signed IPA; not uploading."
+              exit 1
+            fi
+            echo "PASS: the signed IPA carries the CarPlay video entitlement"
+          else
+            echo "CarPlay flag is off: this IPA has no CarPlay entitlement and will not appear in CarPlay."
+          fi
     artifacts:
       - build/ios/ipa/*.ipa
+      - build/ios/ipa/verify/*.plist
       - /tmp/xcodebuild_logs/*.log
     publishing:
       app_store_connect:
