@@ -31,7 +31,7 @@ class AppApiException implements Exception {
 
 class AppConfig {
   const AppConfig({
-    this.name = 'Eclipse Drama',
+    this.name = 'Eclipse Stream',
     this.defaultLocale = 'en-US',
     this.supportedLocales = const ['en-US', 'tr-TR'],
     this.primaryColor,
@@ -48,7 +48,7 @@ class AppConfig {
     final theme = (config['theme'] as Map<String, dynamic>?) ?? const {};
     final locales = _strings(tenant['supportedLocales']);
     return AppConfig(
-      name: tenant['name'] as String? ?? 'Eclipse Drama',
+      name: tenant['name'] as String? ?? 'Eclipse Stream',
       defaultLocale: tenant['defaultLocale'] as String? ?? 'en-US',
       supportedLocales: locales.isEmpty ? const ['en-US', 'tr-TR'] : locales,
       primaryColor: theme['primaryColor'] as String?,

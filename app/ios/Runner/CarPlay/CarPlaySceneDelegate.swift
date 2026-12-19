@@ -2,7 +2,7 @@ import CarPlay
 import UIKit
 
 /// Entry point of the CarPlay scene (`CPTemplateApplicationSceneSessionRoleApplication`
-/// in Info.plist). CarPlay creates this scene when Eclipse Drama is opened from
+/// in Info.plist). CarPlay creates this scene when Eclipse Stream is opened from
 /// the car's home screen; it runs next to the iPhone scene and does not touch it.
 ///
 /// CarPlay only offers the app when it is signed with the CarPlay video app

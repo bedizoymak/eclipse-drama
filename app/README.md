@@ -1,4 +1,4 @@
-# Eclipse Drama (Flutter app)
+# Eclipse Stream (Flutter app, formerly Eclipse Drama)
 
 Private, single-user, cinematic short-drama viewer. Dark theme, full-screen
 vertical player, auto next-episode, preloading, favorites, watch history with

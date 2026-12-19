@@ -1,7 +1,7 @@
 import CarPlay
 import UIKit
 
-/// Coordinates the Eclipse Drama CarPlay interface for one CarPlay connection:
+/// Coordinates the Eclipse Stream CarPlay interface for one CarPlay connection:
 /// sign-in state, the tab bar (Home, Categories), navigation, alerts and the
 /// vehicle capabilities reported by CarPlay.
 @available(iOS 15.0, *)
@@ -124,7 +124,7 @@ final class CarPlayManager: NSObject {
       }
     }
     let template = CPListTemplate(
-      title: "Eclipse Drama", sections: [CPListSection(items: [retry])])
+      title: "Eclipse Stream", sections: [CPListSection(items: [retry])])
     template.emptyViewTitleVariants = [strings.signInTitle]
     template.emptyViewSubtitleVariants = [strings.signInDetail]
     let info = CPListItem(text: strings.signInTitle, detailText: strings.signInDetail)

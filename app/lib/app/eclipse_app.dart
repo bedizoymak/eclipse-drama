@@ -10,7 +10,7 @@ import '../theme/eclipse_theme.dart';
 import 'app_runtime.dart';
 
 const String defaultApiBase =
-    String.fromEnvironment('API_BASE', defaultValue: 'http://localhost:8080');
+    String.fromEnvironment('API_BASE', defaultValue: 'https://stream.eclipsemuhendislik.com');
 
 typedef TransportFactory = AdapterTransport? Function(Uri baseUri);
 
@@ -154,7 +154,7 @@ class _EclipseAppState extends State<EclipseApp> {
       home = AppRuntimeScope(runtime: rt, child: const HomeShell());
     }
     return MaterialApp(
-      title: 'Eclipse Drama',
+      title: 'Eclipse Stream',
       debugShowCheckedModeBanner: false,
       theme: eclipseTheme(primary),
       home: home,

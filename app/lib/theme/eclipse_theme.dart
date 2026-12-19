@@ -1,14 +1,13 @@
 import 'package:flutter/material.dart';
 
-/// Eclipse Drama visual identity: deep navy canvas, electric-blue accent, ice-blue glow
-/// (matches the EC crescent logo; same palette as the Tizen TV app).
+/// Eclipse Stream visual identity (Eclipse Muhendislik corporate palette): navy canvas, cyan accent, light-cyan glow.
 class EclipseColors {
-  static const background = Color(0xFF050B16);
-  static const surface = Color(0xFF0D1A2C);
-  static const surfaceHigh = Color(0xFF16283F);
-  static const primary = Color(0xFF1E88E5);
-  static const gold = Color(0xFF7FD6FF);
-  static const muted = Color(0xFF9AB0C8);
+  static const background = Color(0xFF07111D);
+  static const surface = Color(0xFF0C1B2E);
+  static const surfaceHigh = Color(0xFF122740);
+  static const primary = Color(0xFF22A8E0);
+  static const gold = Color(0xFF3DB8EC);
+  static const muted = Color(0xFF9AA3B2);
 }
 
 Color eclipsePrimary(String? hex) {
@@ -28,6 +27,16 @@ ThemeData eclipseTheme(Color primary) {
   );
   return ThemeData(
     useMaterial3: true,
+    fontFamily: 'Inter',
+    textTheme: const TextTheme(
+      displayLarge: TextStyle(fontFamily: 'Archivo'),
+      displayMedium: TextStyle(fontFamily: 'Archivo'),
+      displaySmall: TextStyle(fontFamily: 'Archivo'),
+      headlineLarge: TextStyle(fontFamily: 'Archivo'),
+      headlineMedium: TextStyle(fontFamily: 'Archivo'),
+      headlineSmall: TextStyle(fontFamily: 'Archivo'),
+      titleLarge: TextStyle(fontFamily: 'Archivo'),
+    ),
     colorScheme: scheme,
     scaffoldBackgroundColor: EclipseColors.background,
     canvasColor: EclipseColors.background,

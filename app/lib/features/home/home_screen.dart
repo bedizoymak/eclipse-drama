@@ -18,6 +18,9 @@ void openDrama(BuildContext context, CatalogDrama drama) {
   );
 }
 
+/// Eclipse Stream builds pass --dart-define=IMPORTS=false: video import is disabled server-side.
+const bool importsEnabled = bool.fromEnvironment('IMPORTS', defaultValue: false);
+
 void openImport(BuildContext context) {
   final runtime = AppRuntimeScope.of(context);
   Navigator.of(context).push(
@@ -65,9 +68,9 @@ class HomeScreen extends StatelessWidget {
                         begin: Alignment.topCenter,
                         end: Alignment.bottomCenter,
                         colors: [
-                          Color(0xCC050B16),
-                          Color(0x22050B16),
-                          Color(0xFF050B16),
+                          Color(0xCC07111D),
+                          Color(0x2207111D),
+                          Color(0xFF07111D),
                         ],
                         stops: [0, 0.45, 1],
                       ),
@@ -79,16 +82,17 @@ class HomeScreen extends StatelessWidget {
                     top: 12,
                     child: Row(
                       children: [
-                        Expanded(
-                          child: Align(
-                            alignment: Alignment.centerLeft,
-                            child: Image.asset('assets/visuals/logo-wide.png',
-                                height: 30,
-                                fit: BoxFit.contain,
-                                semanticLabel: 'Eclipse Drama'),
+                        Image.asset('assets/visuals/eclipse-mark.png',
+                            width: 32, height: 32),
+                        const SizedBox(width: 8),
+                        const Expanded(
+                          child: Text(
+                            'Eclipse Stream',
+                            style: TextStyle(
+                                fontWeight: FontWeight.w900, fontSize: 17),
                           ),
                         ),
-                        IconButton.filledTonal(
+                        if (importsEnabled) IconButton.filledTonal(
                           key: const Key('home-add-url'),
                           tooltip: strings.addDramaUrl,
                           onPressed: () => openImport(context),

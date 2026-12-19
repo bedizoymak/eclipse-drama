@@ -1,7 +1,7 @@
 name: eclipse_drama
-description: Eclipse Drama - short drama streaming app.
+description: Eclipse Stream - short drama streaming app.
 publish_to: none
-version: 0.1.0+1
+version: 1.0.0+1
 
 environment:
   sdk: ">=3.4.0 <4.0.0"
@@ -27,3 +27,11 @@ flutter:
   uses-material-design: true
   assets:
     - assets/visuals/
+  # Eclipse Mühendislik corporate fonts (from eclipsemuhendislik.com, SIL OFL variable fonts)
+  fonts:
+    - family: Inter
+      fonts:
+        - asset: assets/fonts/Inter.ttf
+    - family: Archivo
+      fonts:
+        - asset: assets/fonts/Archivo.ttf

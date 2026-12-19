@@ -11,7 +11,7 @@ import UIKit
 /// `shared_preferences` keeps the language under `flutter.eclipse.locale`.
 enum CarPlayConfiguration {
   /// Used only when the iPhone app has never stored a server URL.
-  static let fallbackServerURL = URL(string: "https://drama.eclipsemuhendislik.com")!
+  static let fallbackServerURL = URL(string: "https://stream.eclipsemuhendislik.com")!
 
   static let keychainService = "flutter_secure_storage_service"
   static let serverURLKey = "eclipse.serverUrl"
@@ -111,22 +111,22 @@ struct CarPlayStrings {
   var categories: String { t("Categories", "Kategoriler") }
   var continueWatching: String { t("Continue Watching", "İzlemeye Devam Et") }
   var favorites: String { t("Favorites", "Favoriler") }
-  var newReleases: String { t("New on Eclipse Drama", "Eclipse Drama'da Yeni") }
+  var newReleases: String { t("New on Eclipse Stream", "Eclipse Stream'de Yeni") }
   var allDramas: String { t("All Dramas", "Tüm Diziler") }
   var other: String { t("Other", "Diğer") }
   var episodes: String { t("Episodes", "Bölümler") }
   var resume: String { t("Resume", "Devam Et") }
   var play: String { t("Play", "Oynat") }
   var startOver: String { t("Start Over", "Baştan Başla") }
-  var notReady: String { t("Not ready yet", "Henüz hazır değil") }
+  var notReady: String { t("Currently unavailable", "Şu anda izlenemiyor") }
   var loading: String { t("Loading…", "Yükleniyor…") }
   var signInTitle: String { t("Sign-in required", "Giriş gerekli") }
   var signInDetail: String {
     t(
-      "Eclipse Drama is not signed in yet. Content appears here after sign-in.",
-      "Eclipse Drama'da henüz oturum açılmadı. Giriş yapıldıktan sonra içerik burada görünür.")
+      "Eclipse Stream is not signed in yet. Content appears here after sign-in.",
+      "Eclipse Stream'de henüz oturum açılmadı. Giriş yapıldıktan sonra içerik burada görünür.")
   }
-  var errorTitle: String { t("Can't reach Eclipse Drama", "Eclipse Drama'ya ulaşılamıyor") }
+  var errorTitle: String { t("Can't reach Eclipse Stream", "Eclipse Stream'e ulaşılamıyor") }
   var retry: String { t("Try Again", "Tekrar Dene") }
   var ok: String { t("OK", "Tamam") }
   var emptyTitle: String { t("Nothing here yet", "Henüz bir şey yok") }

@@ -19,7 +19,7 @@ android {
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode
         versionName = flutter.versionName
-        manifestPlaceholders["appName"] = "Eclipse Drama"
+        manifestPlaceholders["appName"] = "Eclipse Stream"
         manifestPlaceholders["deepLinkScheme"] = "eclipsedrama"
     }
 

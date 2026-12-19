@@ -1,9 +1,9 @@
-# Eclipse Drama -> internal TestFlight. Same pipeline/secrets as EclipseAI:
+# Eclipse Stream (formerly Eclipse Drama; bundle id unchanged) -> internal TestFlight. Same pipeline/secrets as EclipseAI:
 # signing + upload secrets come only from the Codemagic variable group `eclipse_drama_asc`
 # (APP_STORE_CONNECT_ISSUER_ID, _KEY_IDENTIFIER, _PRIVATE_KEY, CERTIFICATE_PRIVATE_KEY). Nothing secret lives in this repo.
 workflows:
   ios-testflight-internal:
-    name: Eclipse Drama internal TestFlight (signed Release, manual)
+    name: Eclipse Stream internal TestFlight (signed Release, manual)
     instance_type: mac_mini_m2
     max_build_duration: 40
     working_directory: app
@@ -15,7 +15,7 @@ workflows:
         - eclipse_drama_asc
       vars:
         BUNDLE_ID: com.eclipsemuhendislik.drama
-        API_BASE: https://drama.eclipsemuhendislik.com
+        API_BASE: https://stream.eclipsemuhendislik.com
         CARPLAY_ENTITLEMENT_GRANTED: "true"
     scripts: &release_scripts
       - name: Flutter packages
@@ -57,7 +57,7 @@ workflows:
         script: |
           set -euo pipefail
           flutter build ipa --release --build-number="$BUILD_NUMBER" \
-            --dart-define=API_BASE="$API_BASE" \
+            --dart-define=API_BASE="$API_BASE" --dart-define=IMPORTS=false \
             --export-options-plist="$HOME/export_options.plist"
       - name: Verify the signed IPA entitlements (CarPlay)
         script: |
@@ -107,7 +107,7 @@ workflows:
   # App Store Connect. Used to prove the CarPlay signing before Bediz approves
   # a TestFlight upload.
   ios-release-signing-check:
-    name: Eclipse Drama signed Release IPA check (no upload)
+    name: Eclipse Stream signed Release IPA check (no upload)
     instance_type: mac_mini_m2
     max_build_duration: 40
     working_directory: app
@@ -121,7 +121,7 @@ workflows:
   # screen, playback and decoded video frames, with screenshots of each stage.
   # A successful compile is not a pass. No signing secrets, no upload.
   ios-carplay-simulator:
-    name: Eclipse Drama CarPlay simulator verification (no signing, no upload)
+    name: Eclipse Stream CarPlay simulator verification (no signing, no upload)
     instance_type: mac_mini_m2
     max_build_duration: 60
     working_directory: app
@@ -130,7 +130,7 @@ workflows:
       flutter: stable
       cocoapods: default
       vars:
-        API_BASE: https://drama.eclipsemuhendislik.com
+        API_BASE: https://stream.eclipsemuhendislik.com
         # Test session for the car screen: ECLIPSE_CARPLAY_PASSWORD (or
         # ECLIPSE_CARPLAY_TOKEN) as a secure variable. Without it the
         # "test_session" and content checks fail.

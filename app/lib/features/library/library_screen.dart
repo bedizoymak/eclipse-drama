@@ -17,13 +17,13 @@ class LibraryScreen extends StatelessWidget {
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
-        FilledButton.tonalIcon(
+        if (importsEnabled) FilledButton.tonalIcon(
           key: const Key('library-add-url'),
           onPressed: () => openImport(context),
           icon: const Icon(Icons.add_link_rounded),
           label: Text(strings.addDramaUrl),
         ),
-        const SizedBox(height: 18),
+        if (importsEnabled) const SizedBox(height: 18),
         _title(strings.favorites),
         if (runtime.favorites.isEmpty)
           _empty(strings.noFavorites)

@@ -13,7 +13,7 @@ class AppStrings {
   static String languageNameFor(String locale) =>
       languageKey(locale) == 'tr' ? 'Türkçe' : 'English';
 
-  String get appTitle => 'Eclipse Drama';
+  String get appTitle => 'Eclipse Stream';
   String get home => _p('Home', 'Ana Sayfa');
   String get catalog => _p('Catalog', 'Katalog');
   String get library => _p('Library', 'Kitaplık');
@@ -31,13 +31,13 @@ class AppStrings {
   String get retry => _p('Retry', 'Tekrar Dene');
   String get serverUnavailable =>
       _p('Server unavailable', 'Sunucuya ulaşılamıyor');
-  String get loading => _p('Loading Eclipse Drama', 'Eclipse Drama yükleniyor');
+  String get loading => _p('Loading Eclipse Stream', 'Eclipse Stream yükleniyor');
   String get serviceMaintenance => _p(
         'Something went wrong. Please try again.',
         'Bir sorun oluştu. Lütfen tekrar deneyin.',
       );
   String get episodeNotReady =>
-      _p('This episode is being prepared.', 'Bu bölüm hazırlanıyor.');
+      _p('This episode is currently unavailable.', 'Bu bölüm şu anda izlenemiyor.');
   String get notAuthorized =>
       _p('This content is not available.', 'Bu içerik kullanılamıyor.');
   String get playbackTokenFailed => _p(
@@ -57,7 +57,9 @@ class AppStrings {
   String get skipForward10 => _p('Forward 10 seconds', '10 saniye ileri');
   String get skipForward10Short => _p('+10 s', '+10 sn');
   String episode(int n) => _p('Episode $n', '$n. Bölüm');
-  String episodesReady(int count) => _p('$count ready', '$count bölüm hazır');
+  String episodesReady(int count) => count == 0
+      ? _p('Playback unavailable', 'Şu anda izlenemiyor')
+      : _p('$count ready', '$count bölüm hazır');
   String get favorites => _p('Favorites', 'Favoriler');
   String get watchHistory => _p('Watch History', 'İzleme Geçmişi');
   String get noFavorites => _p('No favorites yet', 'Henüz favori yok');
@@ -86,8 +88,8 @@ class AppStrings {
   String get tvSearching => _p('Searching this Wi-Fi…', 'Bu Wi-Fi ağında aranıyor…');
   String get tvSearchAgain => _p('Search again', 'Yeniden ara');
   String get tvHowTo => _p(
-        'Open Eclipse Drama on the Samsung TV. The phone and the TV must be on the same Wi-Fi.',
-        'Samsung TV\'de Eclipse Drama uygulamasını açın. Telefon ile TV aynı Wi-Fi ağında olmalı.',
+        'Open Eclipse Stream on the Samsung TV. The phone and the TV must be on the same Wi-Fi.',
+        'Samsung TV\'de Eclipse Stream uygulamasını açın. Telefon ile TV aynı Wi-Fi ağında olmalı.',
       );
   String get tvManualIp => _p('TV IP address', 'TV IP adresi');
   String get tvManualHint => _p(
@@ -123,13 +125,13 @@ class AppStrings {
   String tvMessage(String code, {int? attemptsLeft}) => switch (code) {
         'no_wifi' => _p('Connect the phone to Wi-Fi first.', 'Önce telefonu Wi-Fi\'a bağlayın.'),
         'no_tv' => _p(
-            'No Samsung TV found. Check that the TV is on and on the same Wi-Fi, or enter its IP address. If iOS asked for Local Network access, allow it (Settings → Eclipse Drama → Local Network).',
-            'Samsung TV bulunamadı. TV açık ve aynı Wi-Fi\'da mı kontrol edin ya da IP adresini girin. iOS Yerel Ağ izni sorduysa izin verin (Ayarlar → Eclipse Drama → Yerel Ağ).'),
+            'No Samsung TV found. Check that the TV is on and on the same Wi-Fi, or enter its IP address. If iOS asked for Local Network access, allow it (Settings → Eclipse Stream → Local Network).',
+            'Samsung TV bulunamadı. TV açık ve aynı Wi-Fi\'da mı kontrol edin ya da IP adresini girin. iOS Yerel Ağ izni sorduysa izin verin (Ayarlar → Eclipse Stream → Yerel Ağ).'),
         'msf_failed' => _p(
-            'Could not reach the TV\'s Smart View service. Is Eclipse Drama open on the TV? If so, choose "Search the network for a phone" in the TV app\'s Settings; the TV will connect to this phone itself.',
-            'TV\'nin Smart View servisine ulaşılamadı. Eclipse Drama TV\'de açık mı? Açıksa TV uygulamasında Ayarlar → "Ağda telefon ara"yı seçin; TV bu telefona kendisi bağlanır.'),
-        'no_answer' => _p('The TV found, but Eclipse Drama did not answer. Open the app on the TV.',
-            'TV bulundu ama Eclipse Drama yanıt vermedi. Uygulamayı TV\'de açın.'),
+            'Could not reach the TV\'s Smart View service. Is Eclipse Stream open on the TV? If so, choose "Search the network for a phone" in the TV app\'s Settings; the TV will connect to this phone itself.',
+            'TV\'nin Smart View servisine ulaşılamadı. Eclipse Stream TV\'de açık mı? Açıksa TV uygulamasında Ayarlar → "Ağda telefon ara"yı seçin; TV bu telefona kendisi bağlanır.'),
+        'no_answer' => _p('The TV found, but Eclipse Stream did not answer. Open the app on the TV.',
+            'TV bulundu ama Eclipse Stream yanıt vermedi. Uygulamayı TV\'de açın.'),
         'closed' => _p('Connection to the TV closed. The TV keeps playing.',
             'TV bağlantısı kapandı. TV\'de oynatma sürüyor.'),
         'bad_ip' => _p('Enter an address like 192.168.1.50.', '192.168.1.50 gibi bir adres girin.'),

@@ -50,7 +50,7 @@ enum TvPhase { idle, connecting, needsPairing, codeShown, connected }
 /// Phone side of "control the Samsung TV app over the same Wi-Fi".
 ///
 /// The phone only sends control messages; the TV app resolves the episode
-/// with its own session and streams it from the Eclipse Drama server, so TV
+/// with its own session and streams it from the Eclipse Stream server, so TV
 /// playback continues when the phone locks, disconnects or leaves Wi-Fi.
 class TvRemote extends ChangeNotifier with WidgetsBindingObserver {
   TvRemote({TvTokenStore? tokens, this.useServer = true})
@@ -172,7 +172,7 @@ class TvRemote extends ChangeNotifier with WidgetsBindingObserver {
     await connectIp(saved.first.ip, quiet: true);
   }
 
-  /// Connects to the Eclipse Drama app on the TV at [ip] (scan result or the
+  /// Connects to the Eclipse Stream app on the TV at [ip] (scan result or the
   /// manually entered local IP).
   Future<void> connectIp(String ip, {bool quiet = false}) async {
     ip = ip.trim();

@@ -1,4 +1,4 @@
-// Direct local links to the Eclipse Drama TV app (no server relay).
+// Direct local links to the Eclipse Stream TV app (no server relay).
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
